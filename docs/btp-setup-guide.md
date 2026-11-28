@@ -15,15 +15,14 @@ The app cannot be deployed until these exist. Each one needs a BTP or Jones admi
 | # | What | Who usually does it | Why the app needs it |
 |---|---|---|---|
 | A1 | A Cloud Foundry space, e.g. `vob-dev` in **Jones Applications Non-Prod**, with you as *Space Developer* | BTP subaccount admin | Somewhere to deploy |
-| A2 | Entitlements in that subaccount: Cloud Foundry runtime (≈1 GB), HANA Cloud `hdi-shared`, XSUAA `application`, Destination `lite`, Connectivity `lite`, Malware Scanning `clamav`, Audit Log (write plan) | BTP subaccount admin | The MTA creates these services; missing entitlements make `cf deploy` fail |
+| A2 | Entitlements in that subaccount: Cloud Foundry runtime (≈1 GB), HANA Cloud `hdi-shared`, XSUAA `application`, Destination `lite`, Connectivity `lite`, Malware Scanning `clamav` | BTP subaccount admin | The MTA creates these services; missing entitlements make `cf deploy` fail. Audit events use the app's HANA database; no premium Audit Log plan is required |
 | A3 | A **SAP HANA Cloud** database instance **mapped to the space** (HANA Cloud Central → instance → *Instance Mapping* → add the Cloud Foundry org and space) | HANA / BTP admin | The app's HDI container lives in it |
-| A4 | An Audit Log service instance named exactly **`vob-audit-log`** in the space (BTP cockpit → space → *Services* → *Service Marketplace* → *Audit Log Service* → *Create*, choosing the write-capable plan Jones has) | BTP admin | The MTA binds an existing instance with this name |
-| A5 | Trust between the subaccount and Jones's **IAS** tenant, which itself trusts **Entra ID** | Identity / BTP admin | Staff sign in with Jones accounts |
-| A6 | Role collections assigned to test users (`VOB_Requester`, `VOB_FinancialController`, …) after the first deploy | BTP admin | Without a role, staff see "not authorised" |
-| A7 | Cloud Connector to ECC DEV, destination `VOB_ECC`, ZVOB package installed in ECC DEV | Basis + ABAP | The production profile uses the real SAP adapter, and the mock refuses to run in production. Without this the app starts, but every approved vendor ends in the **SAP errors** queue |
-| A8 | An Entra app registration with `Mail.Send`, destination `VOB_GRAPH`, and the `senderAddress` mailbox | M365 admin | The production profile sends email through Graph, and the local test mailbox refuses to run in production. Without this, **vendors never receive their invite link or 6-digit code**, so they cannot start |
+| A4 | Trust between the subaccount and Jones's **IAS** tenant, which itself trusts **Entra ID** | Identity / BTP admin | Staff sign in with Jones accounts |
+| A5 | Role collections assigned to test users (`VOB_Requester`, `VOB_FinancialController`, …) after the first deploy | BTP admin | Without a role, staff see "not authorised" |
+| A6 | Cloud Connector to ECC DEV, destination `VOB_ECC`, ZVOB package installed in ECC DEV | Basis + ABAP | The production profile uses the real SAP adapter, and the mock refuses to run in production. Without this the app starts, but every approved vendor ends in the **SAP errors** queue |
+| A7 | An Entra app registration with `Mail.Send`, destination `VOB_GRAPH`, and the `senderAddress` mailbox | M365 admin | The production profile sends email through Graph, and the local test mailbox refuses to run in production. Without this, **vendors never receive their invite link or 6-digit code**, so they cannot start |
 
-> **Important:** A7 and A8 are needed for a *usable* BTP deployment, not only a "live" one. A BTP deployment without them can only show the staff screens. A shareable *BTP demo* (mock SAP plus an in-app mailbox on BTP) is possible, but it is a separate, explicit decision by the project owner: it would mean deliberately allowing mocks in a cloud space that real people can reach. It has **not** been built.
+> **Important:** A6 and A7 are needed for a *usable* BTP deployment, not only a "live" one. A BTP deployment without them can only show the staff screens. A shareable *BTP demo* (mock SAP plus an in-app mailbox on BTP) is possible, but it is a separate, explicit decision by the project owner: it would mean deliberately allowing mocks in a cloud space that real people can reach. It has **not** been built.
 
 ## Part B: get the latest code into BAS
 
@@ -74,7 +73,7 @@ The app cannot be deployed until these exist. Each one needs a BTP or Jones admi
    ```bash
    cf deploy gen/vob.mtar
    ```
-   This creates the HDI container, XSUAA, destination, connectivity and malware-scanner services, binds `vob-audit-log`, deploys the database and starts `vob-srv` and `vob-approuter`. A first run takes about 5–10 minutes.
+   This creates the HDI container, XSUAA, destination, connectivity and malware-scanner services, deploys the database and starts `vob-srv` and `vob-approuter`. A first run takes about 5–10 minutes. CAP privacy events and explicit sensitive-read events are stored in the HANA `AuditEvents` table; see [ADR-005](decisions/ADR-005-hana-audit-storage.md).
 3. Find the app URL:
    ```bash
    cf apps
@@ -89,8 +88,8 @@ The app cannot be deployed until these exist. Each one needs a BTP or Jones admi
    - set `portalBaseUrl` to the App Router URL (vendor invite links use it);
    - add the real approver pools in the **role directory**. Production starts with an **empty** role directory on purpose: the demo's `@jones.test` people are never loaded there.
 4. **Admin → Approval routes**: check the three starting routes with the business and press **Save routes**. Your changes are kept on later deploys. The app only inserts starting values into empty tables, and HDI no longer owns these tables (see deviation D10).
-5. **Admin → SAP connection → Test**: green only once A7 is in place. Until then it says it could not reach SAP; that is expected.
-6. Send yourself a test invite to an internal mailbox. It arrives only once A8 is in place. **Admin → Test mailbox is not available on BTP**, because emails really leave the app there.
+5. **Admin → SAP connection → Test**: green only once A6 is in place. Until then it says it could not reach SAP; that is expected.
+6. Send yourself a test invite to an internal mailbox. It arrives only once A7 is in place. **Admin → Test mailbox is not available on BTP**, because emails really leave the app there.
 
 ## Part G: what is ready versus not ready
 
@@ -99,5 +98,5 @@ The app cannot be deployed until these exist. Each one needs a BTP or Jones admi
 | App, approvals, routes, vendor portal and PDF, all tested locally and in CI against mock SAP | No BTP deployment has been performed |
 | CAP production build and MTA archive (built on Linux CI) | XSUAA/IAS/Entra login and App Router CSRF with real users |
 | ABAP package ZIP for abapGit import | ABAP compile, ABAP Unit and every `VERIFY IN DEV` item in ECC DEV |
-| Audit Log calls in code | Delivery to the real Audit Log service |
+| CAP audit sink and sensitive reads persist to the app database in automated tests | Live HANA audit writes, backup/restore and retention behaviour |
 | Email templates and the local test mailbox | Real email through Microsoft Graph |

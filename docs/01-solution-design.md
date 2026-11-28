@@ -66,7 +66,7 @@ Rating: ●●●●● = best. "Codex can build & test" means the whole thing c
 
 1. **Easiest for vendors.** No SAP account, no password: an email link plus a 6-digit code. The form is guided, checks entries as you type, saves automatically and works on a phone.
 2. **Easiest for approvers.** One app, one "Waiting for me" list. An email deep link opens the request, single sign-on with the Jones Microsoft account logs you in, and one click approves.
-3. **Fully trackable.** The status, the person it is waiting on, days in each step, a full timeline and an immutable audit log are all on one page. The vendor gets a simple "parcel-tracking" status page.
+3. **Fully trackable.** The status, the person it is waiting on, days in each step, and an append-only application audit trail are on one page. The vendor gets a simple "parcel-tracking" status page.
 4. **Secure by design.** ECC never faces the internet. BTP handles the public side, and the only path to ECC is the outbound Cloud Connector tunnel to a single, narrow ABAP API with a technical user.
 5. **Buildable by Codex end to end.** Everything is code. SAP is mocked locally behind an adapter, so the whole journey runs and is tested on a laptop. Going live means pointing the adapter at a BTP destination.
 6. **Clean core and S/4HANA-ready.** The only ABAP is a small API wrapping the standard vendor API `VMD_EI_API`. At S/4 conversion it is replaced by the standard `API_BUSINESS_PARTNER` OData API and the app is untouched.
@@ -92,7 +92,6 @@ flowchart LR
     CAP["CAP service - Node.js"]
     DB[("HANA Cloud or PostgreSQL")]
     OS[("Object Store + Malware Scanning")]
-    AL["Audit Log service"]
     DEST["Destination + Connectivity"]
   end
   subgraph M365["Jones Microsoft 365"]
@@ -113,7 +112,6 @@ flowchart LR
   IAS --> EID
   CAP --> DB
   CAP --> OS
-  CAP --> AL
   CAP --> MAIL
   CAP --> DEST --> CC --> ECC
 ```
@@ -126,7 +124,7 @@ flowchart LR
 | Approvals | CAP-native state machine + configuration tables | §6. No BPA ([ADR-001](decisions/ADR-001-platform-cap-on-btp.md)) |
 | Persistence | SQLite (local/test) → HANA Cloud or PostgreSQL on BTP | DB-agnostic CDS; the choice depends on BTP entitlements |
 | Files | Object Store + SAP Malware Scanning Service (local: file system + mock scanner) | `@cap-js/attachments` if it fits |
-| Audit | `@cap-js/audit-logging` with `@PersonalData` annotations → SAP Audit Log service; plus an app audit table for the business timeline | |
+| Audit | `@cap-js/audit-logging` with `@PersonalData` annotations and a custom HANA-backed sink; app business events and sensitive reads also use `AuditEvents` | No premium SAP Audit Log service; see [ADR-005](decisions/ADR-005-hana-audit-storage.md) |
 | Email | Mail adapter: `local` (writes to `.outbox/` + dev mailbox page) · `graph` (Microsoft Graph sendMail through a destination) · `smtp` | |
 | Background work | CAP persistent queue/outbox for SAP calls and emails (retries); `cds.spawn` timer for reminders, guarded by a DB lease | Single-instance assumption documented |
 | SAP access | SAP adapter: `mock` · `http` (BTP destination → Cloud Connector → ECC ICF REST endpoint, or → CPI) | Same JSON contract either way (§9) |
@@ -362,7 +360,7 @@ The CAP SAP adapter calls a JSON REST API. In production it is served by the ABA
 - **Bank data**: after submission the vendor sees it masked; to change it they re-enter it. Internal lists show only the last 4 digits. Full values are visible only to the bank verifier, FC and admin, and each view is audit-logged.
 - **Authorisation and SoD**: enforced on the server, never only in the UI. Every action checks the role, the status, and the person's earlier steps on that request.
 - **Uploads**: type allow-list (PDF/JPG/PNG), size limit, malware scan before any internal user can open a file. Infected files are rejected with a friendly message.
-- **Audit**: an event table (no general update/delete API) plus the SAP Audit Log service for sensitive bank reads. Event prose is minimized to event labels. As a retention exception, old event details and vendor actor identifiers are scrubbed after the retention period while event type, timestamp and staff actor remain.
+- **Audit**: application and CAP privacy events are stored in the HANA `AuditEvents` table; there is no general update/delete API. Sensitive bank reads through custom routes are recorded there too. Event prose is minimized to labels; CAP plugin details retain only object type and field names, never old/new values or bank values. Retention scrubs older details and vendor actor identifiers while preserving event type, timestamp and staff actor. This is application-level append-only storage, not an independent tamper-proof log; see [ADR-005](decisions/ADR-005-hana-audit-storage.md).
 - **Headers and privacy**: CSP, HSTS, no-sniff and frame-deny headers. A privacy notice link in the portal footer once Jones supplies the notice URL (Q16).
 - **Retention (⚙)**: anonymise rejected/expired/cancelled requests after 12 months (implemented in the scheduled reminder/expiry job, `cds.requires.vob.jobMinutes`: personal, tax and bank fields, documents, versions, approval comments, call-back evidence, links, codes and stored emails are removed; old audit message/details and vendor actor identifiers are scrubbed while event type/time and staff actor remain); keep created ones 7 years.
 - **No secrets in the repo.** Destinations and credentials live in BTP service bindings only.
@@ -399,7 +397,7 @@ The CAP SAP adapter calls a JSON REST API. In production it is served by the ABA
 | Q9 | Bank call-back before Financial Controller (recommended) or after (PDF order)? | Before |
 | Q10 | Is "Procurement approval" (30 EOM) a different person from the Purchasing Manager? | Separate role |
 | Q11 | Required documents per account type; is the paper RCT1 still needed (Revenue moved to eRCT in 2012)? | Required for YBCS/YBSP/YBVE; RCT1 optional |
-| Q12 | BTP entitlements: HANA Cloud or PostgreSQL, Object Store, Malware Scanning, Audit Log, custom domain | Both DB profiles possible; HANA Cloud first |
+| Q12 | BTP entitlements: HANA Cloud or PostgreSQL, Object Store, Malware Scanning, custom domain | Both DB profiles possible; HANA Cloud first. Audit events use the app database under ADR-005; no SAP Audit Log entitlement is required |
 | Q13 | Identity: IAS tenant trusting Entra ID; role-collection mapping from Entra groups | Role collections as in §6.2 |
 | Q14 | Email: Microsoft Graph app registration (send as `noreply@joneseng.com`?) or SMTP relay | Graph adapter, local adapter in dev |
 | Q15 | Does the EY BTP architecture require CPI in front of ECC? (BPA for workflows: **decided no**, [ADR-001](decisions/ADR-001-platform-cap-on-btp.md)) | Direct Cloud Connector; adapter ready for CPI |

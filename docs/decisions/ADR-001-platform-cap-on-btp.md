@@ -59,7 +59,7 @@ This is **Option 6** in the design. **Option 6b (approvals in SAP Build Process 
   - a message broker, microservices or multitenancy.
 - **CPI stays a deployment option, not a build item.** The SAP adapter calls a configurable BTP destination using the JSON contract in design §9. If the Jones/EY architecture later requires CPI in front of ECC, the destination is pointed at a CPI iFlow that passes the same contract through, with no code change. That iFlow would be separate work.
 - **Needed from Jones:**
-  - BTP entitlements: Cloud Foundry runtime, HANA Cloud or PostgreSQL, Object Store, Malware Scanning, Audit Log, Destination, Connectivity;
+  - BTP entitlements: Cloud Foundry runtime, HANA Cloud or PostgreSQL, Object Store, Malware Scanning, Destination, Connectivity. Audit storage was originally planned for SAP Audit Log and is superseded by [ADR-005](ADR-005-hana-audit-storage.md);
   - an IAS tenant trusting Entra ID;
   - a Cloud Connector mapping to `/sap/zvob/v1` only;
   - an ECC technical user with minimal authorisations;

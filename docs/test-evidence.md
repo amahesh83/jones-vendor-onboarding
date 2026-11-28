@@ -1,6 +1,6 @@
 # Acceptance mapping and evidence
 
-Evidence for the Codex continuation checkpoint on 2026-11-28. Code commit `61f27e26bb71a9954713bd63180e4909b3193b11` passed local `npm test` (40/40), lint, ABAP parsing, CAP production build and `git diff --check`. Exact-head CI [run #28](https://github.com/amahesh83/jones-vendor-onboarding/actions/runs/46085330923) passed the complete workflow, including Playwright acceptance/screen checks, CAP/MTA builds, ABAP package generation and artifact upload. Independent Sol review of this exact commit found no remaining blocker in the notification retry races. These results cover automated tests, mock SAP and build/package validation; they do not verify live ECC, BTP, App Router, Graph, malware scanner, Audit Log delivery, HDI redeployment or ABAP Unit. Run details and evidence limits are in [test-evidence/README.md](test-evidence/README.md).
+Evidence for the Codex continuation checkpoint on 2026-11-28. Code commit `61f27e26bb71a9954713bd63180e4909b3193b11` passed local `npm test` (40/40), lint, ABAP parsing, CAP production build and `git diff --check`. Exact-head CI [run #28](https://github.com/amahesh83/jones-vendor-onboarding/actions/runs/46085330923) passed the complete workflow, including Playwright acceptance/screen checks, CAP/MTA builds, ABAP package generation and artifact upload. Independent Sol review of this exact commit found no remaining blocker in the notification retry races. The later owner-approved HANA audit-sink change is verified by local SQLite tests; live HANA persistence, backup/restore and retention remain unverified. Other external gates include live ECC, BTP deployment, App Router, Graph, malware scanner, HDI redeployment and ABAP Unit. Run details and evidence limits are in [test-evidence/README.md](test-evidence/README.md).
 
 **Key:** ✅ tested and passing · 🟡 partly tested (the gap is stated) · ⛔ not testable here (needs Jones SAP/BTP or Jones input)
 
@@ -43,7 +43,7 @@ Evidence for the Codex continuation checkpoint on 2026-11-28. Code commit `61f27
 | Requirement | Evidence | State |
 |---|---|---|
 | Invite token hashed; OTP 6 digits/10 min/5 attempts/lock; session cookie flags; CSRF | `journey.test.js`; e2e 11; code review of `portal-auth.js` | ✅ |
-| Bank data masked in full detail response; callback data and free-text projected by role; bank letters and FIN-010 restricted to bank verifier/FC/admin and each sensitive read audit-logged | `journey.test.js` "bank data is role-projected…" and "unmasked bank reads emit a plugin event…" | ✅ locally; live Audit Log ⛔ |
+| Bank data masked in full detail response; callback data and free-text projected by role; bank letters and FIN-010 restricted to bank verifier/FC/admin and each sensitive read audit-logged | `journey.test.js` "bank data is role-projected…", "non-IBAN bank-account reveal is permissioned and audited…" and "CAP audit plugin events persist sanitized metadata in the database" | ✅ locally; live HANA sink ⛔ |
 | Server-side authorisation and SoD | `journey.test.js` (403s); e2e 07 | ✅ |
 | Upload allow-list, size, malware scan | `journey.test.js` EICAR; e2e 12 | ✅ with mock scanner; BTP scanner ⛔ |
 | CSP `script-src 'self'`, HSTS (production), nosniff, frame-deny | Code review of `server.js`; e2e runs under the CSP | ✅ |
@@ -72,7 +72,7 @@ The independent review found that internal request detail responses exposed call
 - uses the same redacted detail projection in the staff UI;
 - removes approval comments on retention and scrubs existing audit messages/details and vendor actor identifiers while preserving event/time and staff actor.
 
-Additional verified fixes include short non-IBAN account/routing masks, a production RoleDirectory admin path with empty-pool warnings, and durable retry of created-number emails without replaying SAP creation. Retry recovery reconciles stale FAILED records after a prior SENT record, and admin requeue uses a conditional FAILED→READY transition to prevent overlapping retries. Graph request timeout is 30 seconds against a five-minute worker lease; delivery remains at-least-once across a crash after remote acceptance. Latest local verification: `npm test` **40/40 passed**; lint, ABAP parser, CAP build and diff checks passed. Exact-head CI [run #28](https://github.com/amahesh83/jones-vendor-onboarding/actions/runs/46085330923) passed the full Playwright and packaging workflow. Live BTP Audit Log delivery remains unverified.
+Additional verified fixes include short non-IBAN account/routing masks, a production RoleDirectory admin path with empty-pool warnings, durable retry of created-number emails without replaying SAP creation, and a custom CAP audit sink that stores sanitized event metadata in `AuditEvents`. Retry recovery reconciles stale FAILED records after a prior SENT record, and admin requeue uses a conditional FAILED→READY transition to prevent overlapping retries. Graph request timeout is 30 seconds against a five-minute worker lease; delivery remains at-least-once across a crash after remote acceptance. Latest audit-change verification: `npm test` **41/41 passed**, including a profile configuration guard; lint and ABAP parser passed; CAP production build passed; Playwright **19/19 passed**, including 375/1280 px light/dark. Local MTA packaging could not be rerun because the pinned MBT installer is blocked by the network's untrusted local issuer certificate. These local checks do not verify live HANA persistence.
 
 ## Coverage (`npm run coverage`)
 
@@ -91,4 +91,4 @@ Historical Node built-in coverage over `srv/**` on `1cceb73`, 33 tests (not reru
 
 ## Not verified anywhere yet (needs Jones SAP/BTP)
 
-ECC compile and ABAP Unit, every `VERIFY IN DEV` item, live idempotency, BTP deployment, XSUAA/IAS/Entra login, App Router CSRF, Graph email, BTP malware scanner, Audit Log delivery, HDI redeploy behaviour. See [abap-install.md](abap-install.md) and [btp-setup-guide.md](btp-setup-guide.md).
+ECC compile and ABAP Unit, every `VERIFY IN DEV` item, live idempotency, BTP deployment, XSUAA/IAS/Entra login, App Router CSRF, Graph email, BTP malware scanner, HANA audit sink persistence/retention/restore, and HDI redeploy behaviour. See [abap-install.md](abap-install.md) and [btp-setup-guide.md](btp-setup-guide.md).

@@ -10,6 +10,7 @@
 > **Platform decision: Option 6, CAP on SAP BTP, approvals in the app (2026-11-09).**
 > - Recorded in [docs/decisions/ADR-001-platform-cap-on-btp.md](docs/decisions/ADR-001-platform-cap-on-btp.md).
 > - Codex is told in this prompt and in [AGENTS.md](AGENTS.md), which Codex reads automatically in every session.
+> - Owner-approved audit storage: CAP privacy events and explicit sensitive-read events go to HANA `AuditEvents`; do not add SAP Audit Log premium or `vob-audit-log` ([ADR-005](docs/decisions/ADR-005-hana-audit-storage.md)).
 
 ````text
 You are the developer for "Jones Vendor Onboarding" (VOB). Build the COMPLETE v1 application end to end in this
@@ -103,7 +104,7 @@ WP1 Domain model (db/)
     (snapshot per submission for "changed since last review" diffs), AuditEvents (append-only),
     InviteTokens/PortalSessions/OtpChallenges (hashed secrets only), Outbox/Notifications.
   - Config entities from design §8, with seed CSVs using the placeholder defaults from design §13.
-  - @PersonalData annotations on personal and bank fields (for @cap-js/audit-logging).
+  - @PersonalData annotations on personal and bank fields (for the @cap-js/audit-logging plugin with the HANA database sink; do not bind the premium SAP Audit Log service).
 WP2 Shared validation library (used by the server, and by the vendor UI through a small bundled copy or endpoint)
   - IBAN (mod-97 + per-country length, IE/GB derive sort code + account), BIC, VAT formats (IE, GB, EU list),
     Eircode, UK postcode, CRO/Companies House, UTR (10 digits), email, phone, SAP length limits

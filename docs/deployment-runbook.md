@@ -1,7 +1,7 @@
 # Deployment runbook (BTP Cloud Foundry)
 
 ## 1. Subaccount and entitlements (open question Q12)
-Cloud Foundry runtime (≈1 GB), SAP HANA Cloud database plus an HDI container (`hana` / `hdi-shared`), Authorization & Trust (`xsuaa application`), Destination (`lite`), Connectivity (`lite`), Malware Scanning (`clamav`), and a write-capable Audit Log service instance named `vob-audit-log`. The MTA binds that existing Audit Log instance; provision it before deployment and verify the account's supported write-service plan.
+Cloud Foundry runtime (≈1 GB), SAP HANA Cloud database plus an HDI container (`hana` / `hdi-shared`), Authorization & Trust (`xsuaa application`), Destination (`lite`), Connectivity (`lite`), and Malware Scanning (`clamav`). Application audit events, including CAP privacy events and sensitive bank reads, are persisted to the HANA `AuditEvents` table by the custom CAP audit sink. No premium SAP Audit Log entitlement or instance is required; see [ADR-005](decisions/ADR-005-hana-audit-storage.md).
 
 Jones uses shared application subaccounts: **Jones Applications Non-Prod** with `vob-dev` and later `vob-qas` spaces; **Jones Applications Prod** with `vob-prd`. Assign separate service instances, credentials and app roles per environment. Space membership controls deployments; identity trust and other subaccount-wide settings affect every project in that subaccount.
 
@@ -45,8 +45,8 @@ cf deploy gen/vob.mtar
 - [ ] Graph email tested with an internal mailbox
 - [ ] Role collections assigned; segregation of duties tested with real users
 - [ ] `NODE_ENV=production` (set in mta.yaml); dev login and mocks refuse to start in production
-- [ ] `vob-audit-log` bound; reveal a synthetic bank record in QAS and verify a SensitiveDataRead event in Audit Log retrieval
-- [ ] Durable database migrated with SapCreationJobs and CAP audit outbox tables; restart a QAS worker with pending work and check recovery without duplicate SAP creation
+- [ ] Reveal a synthetic bank record in QAS and verify `BANK_DATA_VIEWED` plus CAP `SensitiveDataRead` records persist in HANA `AuditEvents` without storing bank values; verify retention scrubs old details
+- [ ] Durable database migrated with SapCreationJobs and AuditEvents; restart a QAS worker with pending work and check recovery without duplicate SAP creation
 - [ ] ApprovalRoutes and VendorRequests.routeSnapshot migrated. Check in QAS that an admin route/setting change survives a second `cf deploy`. The build already contains no `.hdbtabledata` for admin-editable tables (verified locally in `gen/db`); only Countries, Currencies and WithholdingCodes remain deployment-managed
 - [ ] Admin → Configuration → Approver directory has at least one verified real recipient for Purchasing, Procurement, Bank Check, Finance and Admin; no missing-recipient warning remains
 - [ ] Staff UI saves still work after the App Router session times out. The UI re-fetches the CSRF token on `403 x-csrf-token: Required` and retries once; verify this with real XSUAA login
