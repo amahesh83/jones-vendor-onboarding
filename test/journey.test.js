@@ -157,17 +157,17 @@ describe('vendor onboarding journey', () => {
     await fails(GET(`/api/internal/requests/${id}/documents/${bankLetter.ID}`, as('aoife')), 403, /bank evidence/)
     await fails(GET(`/api/internal/requests/${id}/fin010.pdf`, as('aoife')), 403, /full FIN-010/)
 
-    const auditLog = await cds.connect.to('audit-log')
-    const original = auditLog.log, seen = []
-    auditLog.log = async (event, data) => { seen.push({ event, data }) }
-    try {
-      const pdfResponse = await GET(`/api/internal/requests/${id}/fin010.pdf`, as('fiona'))
-      assert.equal(pdfResponse.headers['content-type'], 'application/pdf')
-      const documentResponse = await GET(`/api/internal/requests/${id}/documents/${bankLetter.ID}`, as('fiona'))
-      assert.equal(documentResponse.headers['content-type'], 'application/pdf')
-      assert.equal(seen.filter(x => x.event === 'SensitiveDataRead').length, 2)
-      assert.ok(seen.every(x => !JSON.stringify(x).includes('IE29AIBK93115212345678')))
-    } finally { auditLog.log = original }
+    const priorBankReadIds = new Set((await SELECT.from('jones.vob.AuditEvents')
+      .where({ request_ID: id, event: 'BANK_DATA_VIEWED' })).map(row => row.ID))
+    const pdfResponse = await GET(`/api/internal/requests/${id}/fin010.pdf`, as('fiona'))
+    assert.equal(pdfResponse.headers['content-type'], 'application/pdf')
+    const documentResponse = await GET(`/api/internal/requests/${id}/documents/${bankLetter.ID}`, as('fiona'))
+    assert.equal(documentResponse.headers['content-type'], 'application/pdf')
+    const bankReads = await SELECT.from('jones.vob.AuditEvents').where({ request_ID: id, event: 'BANK_DATA_VIEWED' })
+    const newBankReads = bankReads.filter(row => !priorBankReadIds.has(row.ID))
+    assert.equal(newBankReads.length, 2)
+    assert.ok(newBankReads.every(row => row.actorId === 'fiona.finance@jones.test'))
+    assert.ok(!JSON.stringify(newBankReads).includes('IE29AIBK93115212345678'))
   })
 
   test('non-IBAN bank-account reveal is permissioned and audited; callback response omits account data', async () => {
@@ -186,30 +186,31 @@ describe('vendor onboarding journey', () => {
     assert.equal(masked.allowed.revealBank, false)
     await fails(GET(`/api/internal/requests/${request.ID}?reveal=bank`, as('rachel')), 403)
 
-    const auditLog = await cds.connect.to('audit-log')
-    const original = auditLog.log, seen = []
-    auditLog.log = async (event, data) => { seen.push({ event, data }) }
-    try {
-      const revealed = (await GET(`/api/internal/requests/${request.ID}?reveal=bank`, as('ben'))).data
-      assert.equal(revealed.data.bankAccountNo, '12345678')
-      assert.ok(seen.some(x => x.event === 'SensitiveDataRead' && x.data.attributes.some(a => a.name === 'bankAccountNo')))
-      const callback = await POST(`/api/internal/requests/${request.ID}/bank-verification`, {
-        numberCalled: '+16175550123', numberSource: 'INDEPENDENT_BANK', personSpokenTo: 'Taylor Example', outcome: 'CONFIRMED',
-      }, as('ben'))
-      assert.deepEqual(Object.keys(callback.data).sort(), ['outcome', 'recordedAt', 'round'])
-      assert.ok(!JSON.stringify(callback.data).includes('12345678'))
+    const priorBankReadIds = new Set((await SELECT.from('jones.vob.AuditEvents')
+      .where({ request_ID: request.ID, event: 'BANK_DATA_VIEWED' })).map(row => row.ID))
+    const revealed = (await GET(`/api/internal/requests/${request.ID}?reveal=bank`, as('ben'))).data
+    assert.equal(revealed.data.bankAccountNo, '12345678')
+    const bankReads = await SELECT.from('jones.vob.AuditEvents').where({ request_ID: request.ID, event: 'BANK_DATA_VIEWED' })
+    const newBankReads = bankReads.filter(row => !priorBankReadIds.has(row.ID))
+    assert.equal(newBankReads.length, 1)
+    assert.ok(newBankReads[0].actorId)
+    assert.ok(!JSON.stringify(newBankReads).includes('12345678'))
+    const callback = await POST(`/api/internal/requests/${request.ID}/bank-verification`, {
+      numberCalled: '+16175550123', numberSource: 'INDEPENDENT_BANK', personSpokenTo: 'Taylor Example', outcome: 'CONFIRMED',
+    }, as('ben'))
+    assert.deepEqual(Object.keys(callback.data).sort(), ['outcome', 'recordedAt', 'round'])
+    assert.ok(!JSON.stringify(callback.data).includes('12345678'))
 
-      await UPDATE('jones.vob.VendorRequests').set({ bankAccountNo: '1234', sortCode: '021', businessReason: 'Test with short account 1234 and routing code 021.' }).where({ ID: request.ID })
-      const shortValues = (await GET(`/api/internal/requests/${request.ID}`, as('rachel'))).data
-      assert.equal(shortValues.data.bankAccountNo, '•••4')
-      assert.equal(shortValues.data.sortCode, '••1')
-      assert.ok(!shortValues.request.businessReason.includes('1234'))
-      assert.ok(!shortValues.request.businessReason.includes('021'))
-      const vendor = await vendorSession(request.devLink)
-      const vendorMasked = (await GET('/api/portal/me', vendor.h)).data
-      assert.equal(vendorMasked.data.bankAccountNo, '•••4')
-      assert.equal(vendorMasked.data.sortCode, '••1')
-    } finally { auditLog.log = original }
+    await UPDATE('jones.vob.VendorRequests').set({ bankAccountNo: '1234', sortCode: '021', businessReason: 'Test with short account 1234 and routing code 021.' }).where({ ID: request.ID })
+    const shortValues = (await GET(`/api/internal/requests/${request.ID}`, as('rachel'))).data
+    assert.equal(shortValues.data.bankAccountNo, '•••4')
+    assert.equal(shortValues.data.sortCode, '••1')
+    assert.ok(!shortValues.request.businessReason.includes('1234'))
+    assert.ok(!shortValues.request.businessReason.includes('021'))
+    const vendor = await vendorSession(request.devLink)
+    const vendorMasked = (await GET('/api/portal/me', vendor.h)).data
+    assert.equal(vendorMasked.data.bankAccountNo, '•••4')
+    assert.equal(vendorMasked.data.sortCode, '••1')
   })
 
   test('SAP error, admin allows bank creation, retry creates once', async () => {
@@ -331,19 +332,40 @@ describe('vendor onboarding journey', () => {
     } finally { mock.createVendor = original }
   })
 
-  test('unmasked bank reads emit a plugin event with field names, never values', async () => {
+  test('CAP audit plugin events persist sanitized metadata in the database', async () => {
     const auditLog = await cds.connect.to('audit-log')
-    const original = auditLog.log, seen = []
-    auditLog.log = async (event, data) => { seen.push({ event, data }) }
-    try {
-      await GET(`/api/internal/requests/${id}?reveal=bank`, as('fiona'))
-      assert.equal(seen[0].event, 'SensitiveDataRead')
-      assert.equal(seen[0].data.user, 'fiona.finance@jones.test')
-      assert.equal(seen[0].data.object.id.ID, id)
-      assert.ok(seen[0].data.attributes.some(a => a.name === 'iban'))
-      assert.ok(seen[0].data.attributes.some(a => a.name === 'bankContactPhone'))
-      assert.ok(!JSON.stringify(seen).includes('IE29AIBK'))
-    } finally { auditLog.log = original }
+    await auditLog.log('SensitiveDataRead', {
+      user: 'fiona.finance@jones.test',
+      time: '2026-11-28T12:00:00.000Z',
+      data_subject: { type: 'jones.vob.VendorRequests', role: 'Vendor', id: { ID: id } },
+      object: { type: 'jones.vob.VendorRequests', id: { ID: id } },
+      attributes: [
+        { name: 'iban', old: 'IE29AIBK93115212345678', new: 'IE29AIBK93115212345678' },
+        { name: 'bankContactPhone', old: '+35315550123', new: '+35315550123' },
+      ],
+    })
+    const row = await SELECT.one.from('jones.vob.AuditEvents').where({
+      request_ID: id, event: 'SensitiveDataRead', actorId: 'fiona.finance@jones.test',
+    }).orderBy('at desc')
+    assert.ok(row)
+    assert.equal(row.message, 'Sensitive data viewed')
+    assert.deepEqual(JSON.parse(row.details).attributes, ['iban', 'bankContactPhone'])
+    assert.ok(!JSON.stringify(row).includes('IE29AIBK93115212345678'))
+    assert.ok(!JSON.stringify(row).includes('+35315550123'))
+
+    await auditLog.log('PersonalDataModified', {
+      user: 'fiona.finance@jones.test',
+      object: { type: 'jones.vob.RoleDirectory', id: { ID: cds.utils.uuid() } },
+      attributes: [{ name: 'email', old: 'old@example.test', new: 'new@example.test' }],
+    })
+    const nonRequestRow = await SELECT.one.from('jones.vob.AuditEvents').where({
+      event: 'PersonalDataModified', actorId: 'fiona.finance@jones.test',
+    }).orderBy('at desc')
+    assert.ok(nonRequestRow)
+    assert.equal(nonRequestRow.request_ID, null)
+    assert.deepEqual(JSON.parse(nonRequestRow.details).attributes, ['email'])
+    assert.ok(!JSON.stringify(nonRequestRow).includes('old@example.test'))
+    assert.ok(!JSON.stringify(nonRequestRow).includes('new@example.test'))
   })
 
   test('default route has one business approval; admin edits do not change snapshots', async () => {

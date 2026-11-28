@@ -27,14 +27,15 @@ VOB replaces the paper/PDF form **FIN-010-IE01 Vendor Account Set up Form** (H. 
   - Power Platform;
   - message brokers, microservices or multitenancy.
 - **CPI:** only a possible deployment-time route (the destination points at a pass-through iFlow). Keep the adapter contract in design §9 destination-agnostic and build nothing CPI-specific.
+- **Audit storage (owner approved 2026-11-28):** store the CAP plugin's sanitized privacy events and all explicit application audit events in the HANA `AuditEvents` table. Do not provision or bind SAP Audit Log premium. Preserve field-name-only logging for sensitive reads; never store bank values in audit metadata. This table is application-level append-only, not tamper-proof against HANA administrators. See [ADR-005](docs/decisions/ADR-005-hana-audit-storage.md).
 - **Changing the decision:** do not reopen it on your own. Write any concern in `docs/deviations.md` and carry on. Only a new ADR approved by the project owner can supersede ADR-001.
 
-## Working model (owner updated 2026-11-27)
+## Working model (owner updated 2026-11-28)
 
 1. **Codex owns continuation and completion end to end.** The owner took the work back on 2026-11-27 because Claude Code has no available usage. This supersedes the 2026-11-10 Claude ownership handover.
-2. Continue the existing implementation on `build/v1` and reuse [draft PR #2](https://github.com/amahesh83/jones-vendor-onboarding/pull/2). Do not rebuild from scratch or open a duplicate PR.
+2. Continue the existing implementation on `build/v1`; never rebuild from scratch. PR #2 (v1) and PR #3 (UI refresh) are already merged and closed. For a new follow-up, fast-forward `build/v1` to current `main`, add only the new changes, and open a new PR to `main`. Do not try to reopen or edit a closed PR, and do not create duplicate PRs for the same diff.
 3. The root Codex chat is the project coordinator. Delegated agents may implement or review bounded work, but Codex must inspect their changes and evidence and retain responsibility. Do not claim background monitoring between turns.
-4. The owner authorized Codex to act as developer, independent reviewer and merger. Merge PR #2 only after an independent review finds no blocking issues, required checks pass on the exact head, and the PR is mergeable. This does not authorize production deployment or real SAP/BTP access.
+4. The owner authorized Codex to act as developer, independent reviewer and merger. Merge a new follow-up PR only after an independent review finds no blocking issues, required checks pass on the exact head, and the PR is mergeable. This does not authorize production deployment or real SAP/BTP access.
 5. Keep the existing design system and working code. Preserve ADR-001/002/003 and the guardrails below. Distinguish implemented/tested mock behaviour from unverified SAP/BTP integration.
 6. Keep `npm test`, lint and e2e green, push changes to `build/v1`, and report actual results and remaining external dependencies.
 

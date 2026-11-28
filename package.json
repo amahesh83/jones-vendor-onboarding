@@ -69,6 +69,10 @@
             1500,
             3000
           ]
+        },
+        "audit-log": {
+          "kind": "audit-log-to-database",
+          "outbox": false
         }
       },
       "[test]": {
@@ -92,12 +96,23 @@
           ]
         },
         "audit-log": {
-          "kind": "audit-log-to-console"
+          "kind": "audit-log-to-database",
+          "outbox": false
+        }
+      },
+      "[hybrid]": {
+        "audit-log": {
+          "kind": "audit-log-to-database",
+          "outbox": false
         }
       },
       "[production]": {
         "auth": "xsuaa",
         "db": "hana",
+        "audit-log": {
+          "kind": "audit-log-to-database",
+          "outbox": false
+        },
         "vob": {
           "sap": "http",
           "mail": "graph",
@@ -116,6 +131,11 @@
             "destination": "VOB_GRAPH",
             "requestTimeout": 30000
           }
+        }
+      },
+      "kinds": {
+        "audit-log-to-database": {
+          "impl": "srv/lib/audit-log-to-database.js"
         }
       }
     },

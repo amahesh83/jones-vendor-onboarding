@@ -11,7 +11,7 @@ Latest code commit `61f27e26bb71a9954713bd63180e4909b3193b11` on `build/v1`:
 | Exact-head GitHub CI [run #28](https://github.com/amahesh83/jones-vendor-onboarding/actions/runs/46085330923) | **Success:** Node tests, full Playwright acceptance and responsive/theme checks, lint, ABAP parser, CAP build, Linux MTA archive, abapGit package and artifact upload |
 | Independent Sol review | Cleared the created-notice retry recovery and concurrent retry blockers at this exact commit; no additional blocker reported |
 
-The checks use mock SAP and local/build environments. They do not verify live ECC, ABAP Unit, BTP deployment/services, XSUAA/IAS, App Router CSRF, Graph delivery, malware scanning, Audit Log delivery or HDI redeployment. These remain external go-live gates. The historical evidence below documents earlier checkpoints and is retained for traceability.
+The checks use mock SAP and local/build environments. They do not verify live ECC, ABAP Unit, BTP deployment/services, XSUAA/IAS, App Router CSRF, Graph delivery, malware scanning, HANA audit persistence/backup/restore or HDI redeployment. These remain external go-live gates. The historical evidence below documents earlier checkpoints and is retained for traceability.
 
 ## Historical Claude Code completion pass (2026-11-10)
 
@@ -43,4 +43,4 @@ Journeys 04 and 05 passed on every run after these fixes.
 
 - Screenshots in `375-*`/`1280-*` folders are generated locally and not committed. Mailbox screenshots mask codes and links, but inspect them before sharing.
 - Axe gates serious and critical issues only. The sandboxed email preview is excluded from injection; its shell and title are checked. This is not a WCAG certification.
-- Nothing here exercises real SAP, BTP, XSUAA/IAS, Graph, the BTP malware scanner or Audit Log delivery.
+- Nothing here exercises real SAP, BTP, XSUAA/IAS, Graph, the BTP malware scanner or live HANA audit persistence.
