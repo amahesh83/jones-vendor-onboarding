@@ -11,18 +11,8 @@ const V = require('../lib/validation')
 const { sap } = require('../lib/sap')
 const { fail } = require('../lib/util')
 const { handle } = require('./http')
-
-const ALL_ROLES = Object.values(W.ROLES)
+const { actorOf } = require('../lib/internal-actor')
 const router = express.Router()
-
-function actorOf (req) {
-  const u = req.user
-  if (!u || u.id === 'anonymous' || u._is_anonymous) fail(401, 'LOGIN', 'Please sign in.')
-  const roles = ALL_ROLES.filter(r => u.is(r))
-  if (!roles.length) fail(403, 'NO_ROLE', 'You don\'t have access to Vendor Onboarding yet. Ask IT for one of the VOB roles.')
-  const name = u.attr?.name || [u.attr?.givenName, u.attr?.familyName].filter(Boolean).join(' ') || u.id
-  return { type: 'USER', id: u.id, name, email: u.attr?.email || u.id, roles }
-}
 
 // CSRF: browsers can't add custom headers cross-site, so require one on writes.
 router.use((req, res, next) => {
