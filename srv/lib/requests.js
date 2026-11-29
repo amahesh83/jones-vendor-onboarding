@@ -164,7 +164,7 @@ async function createInvite (actor, input) {
   const link = await sendInvite(r, cfg)
   await U.audit(r.ID, actor, 'INVITED', `Invited ${r.vendorContactName} <${email}> as ${byCode(cfg.accountTypes, r.accountType).label}`)
   const result = { ID: r.ID, requestNumber: r.requestNumber }
-  if (mail.kind() === 'local') result.devLink = link
+  if (await mail.kind() === 'local') result.devLink = link
   return result
 }
 
@@ -184,7 +184,7 @@ async function resendInvite (actor, id) {
   }
   const link = await sendInvite(r, cfg)
   await U.audit(id, actor, 'INVITE_RESENT', `Sent a new link to ${r.vendorEmail}. Older links no longer work.`)
-  return mail.kind() === 'local' ? { devLink: link } : {}
+  return await mail.kind() === 'local' ? { devLink: link } : {}
 }
 
 async function changeVendorEmail (actor, id, email) {
@@ -199,7 +199,7 @@ async function changeVendorEmail (actor, id, email) {
   await UPDATE(E.R).set({ vendorEmail: r.vendorEmail }).where({ ID: id })
   const link = await sendInvite(r, cfg)
   await U.audit(id, actor, 'EMAIL_CHANGED', `Vendor email changed from ${old} to ${r.vendorEmail}; new link sent`)
-  return mail.kind() === 'local' ? { devLink: link } : {}
+  return await mail.kind() === 'local' ? { devLink: link } : {}
 }
 
 async function cancel (actor, id, reason) {

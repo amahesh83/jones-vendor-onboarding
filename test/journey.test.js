@@ -482,6 +482,51 @@ describe('vendor onboarding journey', () => {
     }
   })
 
+  test('admin mail-mode switch captures messages in the test mailbox and protects the mailbox API', async () => {
+    const setting = await SELECT.one.from('jones.vob.Settings').where({ name: 'mailMode' })
+    const adapter = require('../srv/lib/mail')
+    const originalEnv = { node: process.env.NODE_ENV, marker: process.env.VOB_ENVIRONMENT, allow: process.env.VOB_ALLOW_TEST_MAILBOX }
+    let noticeId
+    try {
+      process.env.NODE_ENV = 'production'
+      process.env.VOB_ENVIRONMENT = 'nonprod'
+      process.env.VOB_ALLOW_TEST_MAILBOX = 'true'
+      assert.equal(adapter.testMailboxAllowed(), true)
+      await fails(GET('/api/internal/admin/mail-mode', as('rachel')), 403)
+      const initial = (await GET('/api/internal/admin/mail-mode', as('adam'))).data
+      assert.equal(initial.testAvailable, true)
+      await fails(GET('/api/internal/admin/test-mailbox', as('rachel')), 403)
+
+      await PUT('/api/internal/admin/mail-mode', { mode: 'actual' }, as('adam'))
+      assert.equal(await adapter.kind(), 'graph')
+      await fails(PUT('/api/internal/admin/mail-mode', { mode: 'invalid' }, as('adam')), 422)
+
+      await PUT('/api/internal/admin/mail-mode', { mode: 'test' }, as('adam'))
+      assert.equal(await adapter.kind(), 'local')
+      const sent = await adapter.send({ to: 'mail-switch@example.test', template: 'invite', data: { companyName: 'Mail Switch Demo Ltd', ref: 'VOB-2026-99999' }, actionUrl: 'https://example.test/invite', code: '123456' })
+      noticeId = sent.notificationId
+      const inbox = (await GET('/api/internal/admin/test-mailbox', as('adam'))).data
+      const captured = inbox.find(n => n.ID === noticeId)
+      assert.equal(captured?.toAddress, 'mail-switch@example.test')
+      assert.equal(captured?.code, '123456')
+      assert.equal(captured?.actionUrl, 'https://example.test/invite')
+
+      process.env.NODE_ENV = 'production'
+      delete process.env.VOB_ENVIRONMENT
+      delete process.env.VOB_ALLOW_TEST_MAILBOX
+      assert.equal(adapter.testMailboxAllowed(), false)
+      await fails(PUT('/api/internal/admin/mail-mode', { mode: 'test' }, as('adam')), 403)
+      await fails(PUT('/api/internal/admin/config/Settings', { name: 'mailMode', value: 'test' }, as('adam')), 403)
+    } finally {
+      if (originalEnv.node === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = originalEnv.node
+      if (originalEnv.marker === undefined) delete process.env.VOB_ENVIRONMENT; else process.env.VOB_ENVIRONMENT = originalEnv.marker
+      if (originalEnv.allow === undefined) delete process.env.VOB_ALLOW_TEST_MAILBOX; else process.env.VOB_ALLOW_TEST_MAILBOX = originalEnv.allow
+      if (noticeId) await DELETE.from('jones.vob.Notifications').where({ ID: noticeId })
+      if (setting) await UPDATE('jones.vob.Settings').set({ value: setting.value, description: setting.description }).where({ name: 'mailMode' })
+      else await DELETE.from('jones.vob.Settings').where({ name: 'mailMode' })
+    }
+  })
+
   test('created-number email retry never repeats SAP creation', async () => {
     const request = await submittedExample('created-email-retry')
     await POST(`/api/internal/requests/${request.ID}/approve`, {}, as('rachel'))

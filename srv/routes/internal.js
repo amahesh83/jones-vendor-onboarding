@@ -186,6 +186,32 @@ router.post('/admin/sap-ping', handle(async req => {
   }
 }))
 
+router.get('/admin/mail-mode', handle(async req => {
+  adminOnly(req)
+  const mail = require('../lib/mail')
+  return { mode: await mail.mode(), testAvailable: mail.testMailboxAllowed() }
+}))
+
+router.put('/admin/mail-mode', handle(async req => {
+  const actor = adminOnly(req)
+  const mode = req.body?.mode
+  if (!['actual', 'test'].includes(mode)) fail(422, 'INVALID', 'Choose actual email or the test mailbox.')
+  const mail = require('../lib/mail')
+  if (mode === 'test' && !mail.testMailboxAllowed()) fail(403, 'TEST_MAILBOX_DISABLED', 'The test mailbox is disabled for this deployment.')
+  await UPSERT.into('jones.vob.Settings').entries({ name: 'mailMode', value: mode, description: 'Outbound email delivery mode' })
+  await require('../lib/util').audit(null, actor, 'CONFIG_CHANGED', `Outbound email mode changed to ${mode}`)
+  return { mode, testAvailable: mail.testMailboxAllowed() }
+}))
+
+router.get('/admin/test-mailbox', handle(async req => {
+  adminOnly(req)
+  const mail = require('../lib/mail')
+  if (!mail.testMailboxAllowed() || await mail.mode() !== 'test') fail(404, 'NOT_FOUND', 'The test mailbox is not available.')
+  return SELECT.from('jones.vob.Notifications')
+    .columns('ID', 'request_ID', 'toAddress', 'subject', 'template', 'actionUrl', 'code', 'createdAt')
+    .where({ channel: 'local' }).orderBy('createdAt desc').limit(50)
+}))
+
 router.get('/admin/failed-notifications', handle(async req => {
   adminOnly(req)
   const rows = await SELECT.from('jones.vob.Notifications').columns('ID', 'request_ID', 'toAddress', 'subject', 'template', 'createdAt')
@@ -231,6 +257,10 @@ router.put('/admin/config/:table', handle(async req => {
     row.value = String(value)
   }
   if (req.params.table === 'Settings' && row.name === 'requesterReviewEnabled' && !['true', 'false'].includes(String(row.value))) fail(422, 'INVALID', 'Requester review must be true or false.')
+  if (req.params.table === 'Settings' && row.name === 'mailMode') {
+    if (!['actual', 'test'].includes(String(row.value))) fail(422, 'INVALID', 'Choose actual email or the test mailbox.')
+    if (row.value === 'test' && !require('../lib/mail').testMailboxAllowed()) fail(403, 'TEST_MAILBOX_DISABLED', 'The test mailbox is disabled for this deployment.')
+  }
   if (req.params.table === 'Settings' && row.name === 'privacyNoticeUrl' && row.value && !/^https:\/\/[^\s"'<>]+$/.test(String(row.value))) fail(422, 'INVALID', 'The privacy notice link must start with https:// (or be empty).')
   const where = Object.fromEntries(def.key.map(k => [k, row[k]]))
   if (def.key.some(k => !String(row[k] ?? '').trim())) fail(422, 'INVALID', 'Key fields are required.')

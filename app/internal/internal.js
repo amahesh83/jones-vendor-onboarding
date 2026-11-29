@@ -461,14 +461,47 @@
     } else {
       const cfg = await api('/api/internal/config')
       const s = cfg.settings
+      const mailState = await api('/api/internal/admin/mail-mode')
       box.innerHTML = html`<div class="grid g2">
-        <div class="card"><h3>⏱️ Settings</h3><p class="small muted">Timing and retention values must be whole numbers within safe operating ranges; the server checks each value when you save.</p>${Object.entries(s).map(([k, v]) => html`<div class="field"><label for="s_${k}" class="small mono">${k}</label><div class="row" style="flex-wrap:nowrap"><input id="s_${k}" value="${v}"><button class="btn btn-sm btn-ghost" data-set="${k}">Save</button></div></div>`)}</div>
+        <div class="stack">
+          <div class="card"><h3>✉️ Outbound email</h3><p class="small muted">Actual sends mail through the configured mail service. Test captures messages in VOB so you can use invite links and one-time codes without sending email.</p><label class="field" for="mailMode"><span>Delivery mode</span><select id="mailMode"><option value="actual">Actual email</option><option value="test" ${mailState.testAvailable ? '' : 'disabled'}>Test mailbox</option></select></label><p id="mailModeHint" class="small muted" aria-live="polite"></p><div class="row"><button class="btn btn-sm btn-primary" id="saveMailMode">Save email mode</button><button class="btn btn-sm btn-ghost" id="refreshTestMailbox" type="button">Refresh test mailbox</button></div><div id="testMailbox" style="margin-top:14px"></div></div>
+          <div class="card"><h3>⏱️ Settings</h3><p class="small muted">Timing and retention values must be whole numbers within safe operating ranges; the server checks each value when you save.</p>${Object.entries(s).filter(([k]) => k !== 'mailMode').map(([k, v]) => html`<div class="field"><label for="s_${k}" class="small mono">${k}</label><div class="row" style="flex-wrap:nowrap"><input id="s_${k}" value="${v}"><button class="btn btn-sm btn-ghost" data-set="${k}">Save</button></div></div>`)}</div>
+        </div>
         <div class="stack">
           <div class="card"><h3>💳 Payment terms</h3><table class="table"><thead><tr><th>Code</th><th>SAP key</th></tr></thead><tbody>${cfg.paymentTerms.map(t => html`<tr><td>${t.label}</td><td><input data-pt="${t.code}" aria-label="SAP payment key for ${t.label}" value="${t.sapKey}" style="width:90px;padding:6px 8px"></td></tr>`)}</tbody></table><button class="btn btn-sm btn-ghost" id="savePt" style="margin-top:8px">Save SAP keys</button></div>
           <div class="card"><h3>🏷️ Account types</h3><table class="table"><thead><tr><th>Group</th><th>Recon. account</th></tr></thead><tbody>${cfg.accountTypes.map(a => html`<tr><td><b>${a.code}</b> ${a.label}</td><td><input data-at="${a.code}" aria-label="Reconciliation account for ${a.label}" value="${a.reconAccount || ''}" style="width:130px;padding:6px 8px"></td></tr>`)}</tbody></table><button class="btn btn-sm btn-ghost" id="saveAt" style="margin-top:8px">Save accounts</button></div>
           <div class="card"><h3>📎 Document types</h3>${cfg.docTypes.map(d => html`<div class="small" style="margin-bottom:6px"><b>${d.label}</b> · required for <span class="pill">${d.requiredFor}</span>${d.countries ? html` · <span class="pill">${d.countries}</span>` : ''}${d.needsValidUntil ? ' · has expiry date' : ''}</div>`)}</div>
           <div class="card"><h3>📇 Approver directory</h3><p class="small muted">Who receives approval, reminder and SAP-error emails. Add a replacement before removing the last person for a role.</p><div id="dir" class="small muted">Loading…</div><form id="dirForm" class="stack" style="margin-top:14px"><div class="grid g3"><label class="field"><span>Role</span><select id="dirRole"><option value="VOB_PurchasingManager">Purchasing</option><option value="VOB_ProcurementApprover">Procurement</option><option value="VOB_BankVerifier">Bank Check</option><option value="VOB_FinancialController">Finance</option><option value="VOB_MasterDataAdmin">Admin</option></select></label><label class="field"><span>Name</span><input id="dirName" maxlength="120" required autocomplete="name"></label><label class="field"><span>Email</span><input id="dirEmail" type="email" maxlength="255" required autocomplete="email"></label></div><button class="btn btn-sm btn-primary" type="submit">Add or update recipient</button><div id="dirErr" class="small" aria-live="polite"></div></form></div>
         </div></div>`
+      $('#mailMode').value = mailState.mode
+      const updateMailHint = () => {
+        const isTest = $('#mailMode').value === 'test'
+        $('#mailModeHint').textContent = isTest
+          ? 'Test mode: messages stay inside this non-production VOB instance. Admins can read test links and codes below.'
+          : mailState.testAvailable
+            ? 'Actual mode: VOB sends email through the configured mail service.'
+            : 'Actual mode is enforced by this deployment. Test mailbox is disabled by deployment policy.'
+      }
+      const renderTestMailbox = async () => {
+        const target = $('#testMailbox')
+        if ($('#mailMode').value !== 'test') { target.innerHTML = ''; return }
+        try {
+          const messages = await api('/api/internal/admin/test-mailbox')
+          target.innerHTML = messages.length ? html`<details><summary>Test mailbox (${messages.length})</summary><div class="stack" style="margin-top:10px">${messages.map(n => html`<article class="card" style="padding:12px"><b>${n.subject}</b><div class="small muted">To: ${n.toAddress} · ${fmtDateTime(n.createdAt)}</div>${n.code ? html`<p class="mono" style="font-size:1.2rem">One-time code: <b>${n.code}</b></p>` : ''}${n.actionUrl ? html`<a class="btn btn-sm btn-ghost" href="${n.actionUrl}" target="_blank" rel="noopener">Open test link ↗</a>` : ''}</article>`)}</div></details>` : html`<p class="small muted">No test messages yet.</p>`
+        } catch (e) { target.innerHTML = errorBox(e) }
+      }
+      $('#mailMode').onchange = updateMailHint
+      $('#refreshTestMailbox').onclick = renderTestMailbox
+      $('#saveMailMode').onclick = async () => {
+        const button = $('#saveMailMode'); button.disabled = true
+        try {
+          const saved = await api('/api/internal/admin/mail-mode', { method: 'PUT', body: { mode: $('#mailMode').value } })
+          mailState.mode = saved.mode
+          toast(`Email mode set to ${saved.mode === 'test' ? 'test mailbox' : 'actual email'}`, 'ok')
+          updateMailHint(); await renderTestMailbox()
+        } catch (e) { errMsg(e) } finally { button.disabled = false }
+      }
+      updateMailHint(); await renderTestMailbox()
       $$('[data-set]').forEach(b => { b.onclick = async () => { try { await api('/api/internal/admin/config/Settings', { method: 'PUT', body: { name: b.dataset.set, value: $('#s_' + b.dataset.set).value } }); toast('Saved ✓', 'ok') } catch (e) { errMsg(e) } } })
       $('#savePt').onclick = async () => { try { for (const i of $$('[data-pt]')) await api('/api/internal/admin/config/PaymentTerms', { method: 'PUT', body: { code: i.dataset.pt, sapKey: i.value } }); toast('Saved ✓', 'ok') } catch (e) { errMsg(e) } }
       $('#saveAt').onclick = async () => { try { for (const i of $$('input[data-at]')) await api('/api/internal/admin/config/AccountTypes', { method: 'PUT', body: { code: i.dataset.at, reconAccount: i.value } }); toast('Saved ✓', 'ok') } catch (e) { errMsg(e) } }

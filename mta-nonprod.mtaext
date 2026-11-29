@@ -1,0 +1,9 @@
+_schema-version: "3.1"
+ID: jones-vob-nonprod
+extends: jones-vob
+
+modules:
+  - name: vob-srv
+    properties:
+      VOB_ENVIRONMENT: nonprod
+      VOB_ALLOW_TEST_MAILBOX: true
