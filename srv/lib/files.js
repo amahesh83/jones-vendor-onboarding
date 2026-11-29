@@ -44,6 +44,11 @@ function resolveScannerCredentials ({ requires = cds.env.requires, vcapServices 
   return undefined
 }
 
+function scannerUrl (uri) {
+  const base = /^[a-z][a-z\d+.-]*:/i.test(uri) ? uri : `https://${uri}`
+  return new URL('/scan', base)
+}
+
 async function scan (buffer) {
   const kind = cds.env.requires?.vob?.scanner || 'mock'
   if (kind === 'mock') {
@@ -52,7 +57,7 @@ async function scan (buffer) {
   }
   const creds = resolveScannerCredentials()
   if (!creds?.uri) throw new Error('No SAP Malware Scanning Service binding found.')
-  const res = await fetch(new URL('/scan', creds.uri), {
+  const res = await fetch(scannerUrl(creds.uri), {
     method: 'POST',
     headers: { authorization: 'Basic ' + Buffer.from(`${creds.username}:${creds.password}`).toString('base64'), 'content-type': 'application/octet-stream' },
     body: buffer,
@@ -62,4 +67,4 @@ async function scan (buffer) {
   return out.malwareDetected ? 'INFECTED' : 'CLEAN'
 }
 
-module.exports = { inspect, scan, resolveScannerCredentials, MAX_BYTES, EICAR }
+module.exports = { inspect, scan, resolveScannerCredentials, scannerUrl, MAX_BYTES, EICAR }
