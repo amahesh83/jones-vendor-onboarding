@@ -631,8 +631,19 @@ async function setFinanceData (actor, id, input) {
     const configured = cfg.companyCodes.find(c => c.code === r.companyCode)?.purchasingOrg
     const value = String(input.purchasingOrg).toUpperCase()
     if (!/^[A-Z0-9]{0,4}$/i.test(value)) errors.purchasingOrg = 'A purchasing org has up to 4 characters.'
-    else if (configured && value !== configured) errors.purchasingOrg = `Company code ${r.companyCode} uses purchasing org ${configured}.`
-    else patch.purchasingOrg = value
+    else if (configured && value !== configured) {
+      // A saved VOB company-code default can lag the ECC customizing. When
+      // Finance selects another org, verify it against the live SAP list; a
+      // valid SAP org with no company-code restriction is usable across codes.
+      try {
+        const live = await sap().lookups({ country: r.country, companyCode: r.companyCode, purchasingOrg: value })
+        const valid = (live.purchasingOrgs || []).some(p => String(p.code).toUpperCase() === value && (!p.companyCode || p.companyCode === r.companyCode))
+        if (valid) patch.purchasingOrg = value
+        else errors.purchasingOrg = `Purchasing org ${value} is not available for company code ${r.companyCode} in SAP.`
+      } catch {
+        errors.purchasingOrg = 'Could not verify this purchasing org against SAP. Reload the request and try again.'
+      }
+    } else patch.purchasingOrg = value
   }
   if (input.whtType !== undefined || input.whtCode !== undefined) {
     const t = input.whtType ?? r.whtType, c = input.whtCode ?? r.whtCode

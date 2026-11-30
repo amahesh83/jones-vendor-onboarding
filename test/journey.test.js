@@ -105,7 +105,11 @@ describe('vendor onboarding journey', () => {
     const full = (await GET(`/api/internal/requests/${id}?reveal=bank`, as('fiona'))).data
     assert.equal(full.data.iban, 'IE29AIBK93115212345678')
     await fails(GET(`/api/internal/requests/${id}?reveal=bank`, as('rachel')), 403)
-    await POST(`/api/internal/requests/${id}/finance`, { whtType: 'RC', whtCode: 'R2' }, as('fiona'))
+    await POST(`/api/internal/requests/${id}/finance`, { whtType: 'RC', whtCode: 'R2', paymentMethods: 'T', financePaymentTerm: 'NT60', purchasingOrg: '0002' }, as('fiona'))
+    d = (await GET(`/api/internal/requests/${id}`, as('fiona'))).data
+    assert.equal(d.finance.paymentMethods, 'T')
+    assert.equal(d.finance.financePaymentTerm, 'NT60')
+    assert.equal(d.finance.purchasingOrg, '0002')
     const sim = await POST(`/api/internal/requests/${id}/simulate`, {}, as('fiona'))
     assert.equal(sim.data.ok, true)
     const ok = await POST(`/api/internal/requests/${id}/approve`, {}, as('fiona'))
