@@ -61,7 +61,7 @@ function buildVendorPayload (r, cfg = {}, { testRun = false } = {}) {
     },
     withholdingTax: wht,
     purchasing: {
-      purchasingOrg: r.purchasingOrg || cfg.companyCode?.purchasingOrg || '',
+      purchasingOrg: '0002',
       currency: r.currency,
       paymentTerms: cfg.purchasingPaymentTerm || '',
       grBasedInvoiceVerification: !!r.grBasedIv,

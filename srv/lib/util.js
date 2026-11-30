@@ -81,6 +81,7 @@ const AUDIT_MESSAGES = {
   SAP_ERROR: 'SAP creation needs administrator attention', CREATED: 'Vendor created in SAP', ATTACHED: 'SAP attachments processed',
   SAP_RECONCILIATION_FAILED: 'SAP confirmed the reported vendor is missing; request reopened for recovery',
   SAP_VENDOR_NUMBER_REPLACED: 'SAP recovery confirmed a replacement vendor number',
+  PURCHASING_ORG_FIXED: 'Purchasing organisation set to required 0002 before SAP transfer',
   ATTACH_FAILED: 'SAP attachments could not be added', DOCUMENT_VIEWED: 'A supporting document was viewed',
   BANK_DATA_VIEWED: 'Bank details or bank evidence viewed', EXPIRED: 'Invitation expired', ESCALATED: 'Approval step escalated',
   REMINDER: 'Approval reminder sent', ANONYMISED: 'Request data anonymised under retention policy', OTP_LOCKED: 'Vendor sign-in locked after failed codes',

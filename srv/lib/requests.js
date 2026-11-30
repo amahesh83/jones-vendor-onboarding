@@ -610,7 +610,6 @@ async function recordBankVerification (actor, id, input) {
 
 function financeDefaults (r, cfg) {
   const at = byCode(cfg.accountTypes, r.accountType)
-  const cc = cfg.companyCodes.find(c => c.code === r.companyCode)
   // Synthetic values keep the local/demo journey runnable. They are returned
   // only by the mock SAP profile and must never be used by the HTTP adapter.
   const mockSap = cds.env.requires?.vob?.sap === 'mock'
@@ -628,9 +627,8 @@ function financeDefaults (r, cfg) {
     checkDoubleInvoice: r.checkDoubleInvoice == null ? null : r.checkDoubleInvoice === true,
     whtType: whtType || '',
     whtCode: r.whtCode || '',
-    // A company-code configuration is authoritative. Older requests may
-    // contain the former 1000 fallback even though IE01 is configured for 0002.
-    purchasingOrg: cc?.purchasingOrg || r.purchasingOrg || '',
+    // Owner policy overrides legacy request/configuration values on every transfer.
+    purchasingOrg: '0002',
     grBasedIv: r.grBasedIv == null ? (mockSap ? true : null) : r.grBasedIv === true,
     automaticPurchaseOrder: r.automaticPurchaseOrder == null ? (mockSap ? true : null) : r.automaticPurchaseOrder === true,
     createMissingBank: !!r.createMissingBank,
@@ -650,7 +648,7 @@ async function setFinanceData (actor, id, input) {
   const errors = {}
   let liveFinanceLookups
   const financeLookups = () => {
-    if (!liveFinanceLookups) liveFinanceLookups = sap().lookups({ country: r.country, companyCode: r.companyCode, purchasingOrg: r.purchasingOrg })
+    if (!liveFinanceLookups) liveFinanceLookups = sap().lookups({ country: r.country, companyCode: r.companyCode, purchasingOrg: '0002' })
     return liveFinanceLookups
   }
   if (input.reconAccount !== undefined) { if (!/^\d{1,10}$/.test(String(input.reconAccount))) errors.reconAccount = 'Reconciliation accounts are up to 10 digits.'; else patch.reconAccount = String(input.reconAccount) }
@@ -709,24 +707,7 @@ async function setFinanceData (actor, id, input) {
       }
     }
   }
-  if (input.purchasingOrg !== undefined) {
-    const configured = cfg.companyCodes.find(c => c.code === r.companyCode)?.purchasingOrg
-    const value = String(input.purchasingOrg).toUpperCase()
-    if (!/^[A-Z0-9]{0,4}$/i.test(value)) errors.purchasingOrg = 'A purchasing org has up to 4 characters.'
-    else if (configured && value !== configured) {
-      // A saved VOB company-code default can lag the ECC customizing. When
-      // Finance selects another org, verify it against the live SAP list; a
-      // valid SAP org with no company-code restriction is usable across codes.
-      try {
-        const live = await sap().lookups({ country: r.country, companyCode: r.companyCode, purchasingOrg: value })
-        const valid = (live.purchasingOrgs || []).some(p => String(p.code).toUpperCase() === value && (!p.companyCode || p.companyCode === r.companyCode))
-        if (valid) patch.purchasingOrg = value
-        else errors.purchasingOrg = `Purchasing org ${value} is not available for company code ${r.companyCode} in SAP.`
-      } catch {
-        errors.purchasingOrg = 'Could not verify this purchasing org against SAP. Reload the request and try again.'
-      }
-    } else patch.purchasingOrg = value
-  }
+  patch.purchasingOrg = '0002'
   if (input.whtType !== undefined || input.whtCode !== undefined) {
     const t = input.whtType ?? r.whtType, c = input.whtCode ?? r.whtCode
     if (c && !cfg.whtCodes.find(w => w.companyCode === r.companyCode && w.whtType === t && w.code === c)) errors.whtCode = 'Choose a withholding tax code from the list.'
@@ -867,6 +848,13 @@ async function createInSap (id, { attempt = 1 } = {}) {
   const tx = fn => cds.tx(fn)
   const r = await tx(() => SELECT.one.from(E.R).where({ ID: id }))
   if (!r || r.status !== 'CREATING') return
+  if (r.purchasingOrg !== '0002') {
+    await tx(async () => {
+      await UPDATE(E.R).set({ purchasingOrg: '0002' }).where({ ID: id, status: 'CREATING' })
+      await U.audit(id, U.SYSTEM, 'PURCHASING_ORG_FIXED', 'Purchasing organisation set to the required 0002 before SAP transfer')
+    })
+    r.purchasingOrg = '0002'
+  }
   const cfg = await tx(() => config())
   const payload = await tx(() => payloadFor(r, cfg, false))
   payload.recoverMissingVendor = !!r.sapRecoveryRequested

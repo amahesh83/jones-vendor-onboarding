@@ -293,6 +293,8 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     DATA ls_p TYPE ty_payload.
     DATA ls_reqlog TYPE zvob_reqlog.
     /ui2/cl_json=>deserialize( EXPORTING json = iv_json pretty_name = /ui2/cl_json=>pretty_mode-camel_case CHANGING data = ls_p ).
+    " Owner policy: all VOB transfers use 0002, including recovery of old requests.
+    ls_p-purchasing-purchasing_org = '0002'.
 
     IF ls_p-request_id IS INITIAL OR ls_p-company_code IS INITIAL
       OR ( ls_p-account_group <> 'YBIV' AND ls_p-account_group <> 'YBCS'

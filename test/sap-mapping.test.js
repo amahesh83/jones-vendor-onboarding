@@ -18,3 +18,10 @@ test('finance company-code payment term overrides company terms without changing
   assert.equal(payload.companyData.checkDoubleInvoice, true)
   assert.equal(payload.companyData.paymentMethods, 'T')
 })
+
+test('all transfers override stale request and configuration purchasing organisations with 0002', () => {
+  for (const purchasingOrg of ['1000', '9999', '', undefined]) {
+    const payload = buildVendorPayload({ companyName: 'Synthetic Test Ltd', purchasingOrg }, { companyCode: { purchasingOrg: '1000' } })
+    assert.equal(payload.purchasing.purchasingOrg, '0002')
+  }
+})

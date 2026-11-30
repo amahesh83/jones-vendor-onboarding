@@ -39,7 +39,7 @@ router.get('/sap-lookups', handle(async req => {
   if (![W.ROLES.BANK_CHECK, W.ROLES.FINANCE, W.ROLES.ADMIN].some(role => actor.roles.includes(role))) fail(403, 'NOT_ALLOWED', 'Finance or bank-verifier access is required for SAP reference data.')
   const country = String(req.query.country || 'IE').toUpperCase()
   const companyCode = String(req.query.companyCode || 'IE01').toUpperCase()
-  const purchasingOrg = String(req.query.purchasingOrg || '0002').toUpperCase()
+  const purchasingOrg = '0002'
   const bankKey = String(req.query.bankKey || '').toUpperCase()
   if (!/^[A-Z]{2}$/.test(country)) fail(422, 'INVALID', 'Choose a valid two-letter country code.')
   if (!/^[A-Z0-9]{4}$/.test(companyCode)) fail(422, 'INVALID', 'Choose a valid four-character company code.')
