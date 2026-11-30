@@ -126,7 +126,7 @@
         const digits = s.slice(2, 9)
         const sum = [...digits].reduce((total, digit, index) => total + Number(digit) * (8 - index), 0)
         const checkLetters = 'WABCDEFGHIJKLMNOPQRSTUV'
-        if (checkLetters[sum % 23] !== s[9]) return 'The Irish VAT check letter does not match the digits. Verify the number with the vendor; do not guess the check letter.'
+        if (checkLetters[sum % 23] !== s[9]) return 'The Irish VAT check character (letter) does not match the digits. Verify the number with the vendor; do not guess the check letter.'
       }
       return undefined
     }
