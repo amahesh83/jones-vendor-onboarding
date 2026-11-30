@@ -8,8 +8,8 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
 
 | Object | Purpose |
 |---|---|
-| `ZCL_VOB_REST_HANDLER` | ICF handler for `/sap/zvob/v1/`: `GET /ping`, `POST /duplicates`, `POST /vendors`, `GET /vendors/{lifnr}`, `POST /vendors/{lifnr}/attachments` |
-| `ZCL_VOB_VENDOR_SERVICE` | Maps the JSON to `VMDS_EI_MAIN`, calls `VMD_EI_API=>MAINTAIN_BAPI` (test run or real), commits only when there are no errors; bank creation with `BAPI_BANK_CREATE` behind the `createMissingBank` flag |
+| `ZCL_VOB_REST_HANDLER` | ICF handler for `/sap/zvob/v1/`, including read-only lookup endpoints for companies, purchasing orgs, banks, reconciliation account usage, and purchasing defaults |
+| `ZCL_VOB_VENDOR_SERVICE` | Read-only lookup of T001/T024E/BNKA and aggregate LFB1/LFM1 field values; maps JSON to `VMDS_EI_MAIN`, calls `VMD_EI_API=>MAINTAIN_BAPI` (test run or real), commits only when there are no errors |
 | `ZCL_VOB_DUPLICATE_CHECK` / `ZIF_VOB_DUPLICATE_STORE` | Normalises the flat duplicate query and delegates persistence to an injectable interface; ABAP Unit uses a local store double |
 | `ZCL_VOB_DUPLICATE_STORE` | LFA1 VAT/name-postcode and TIBAN/LFBK IBAN matches, merged per vendor |
 | Table `ZVOB_REQLOG` | Included DDIC descriptor: `MANDT`, `REQUEST_ID` CHAR20 (key), `LIFNR`, `STATUS` CHAR10, `CREATED_BY`, `CREATED_ON`, `CREATED_AT`. Persisted with vendor creation in the same commit |
@@ -20,6 +20,10 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
 2. In abapGit create an offline repository for `ZVOB`, import that ZIP, review and activate the DDIC table, interface, duplicate-store/check classes and vendor/REST classes. Do not try to use this repository root as an online ABAP-only repository: the abapGit root is the `abap/` export.
 3. Work through every `VERIFY IN DEV` item:
    - `/UI2/CL_JSON` availability (else replace with sXML JSON writer/reader)
+   - `T024E-EKOTX` and `T024E-BUKRS` availability/meaning in this ECC build; confirm returned purchasing orgs and company assignments in SE16N
+   - confirm `T001` and exact `BNKA` lookup fields `BANKS`, `BANKL`, `BANKA`, `SWIFT` against SE16N; returned bank data must never include bank accounts or enumerate all banks
+   - compare LFB1 `AKONT`, `ZWELS`, `ZTERM` aggregates against complete ECC table queries; only a sole nonblank value covering every LFB1 row is suggested as a default
+   - verify LFM1 `ZTERM`, `WAERS`, `WEBRE`, and `KZAUT` names/values; compare full purchasing-org `0002` aggregates with SE16N
    - `VMD_EI_API=>MAINTAIN_BAPI` parameter names and `VMDS_EI_*` structure/field names (bank IBAN field, purchasing `WEBRE`, withholding tax structure)
    - `BAPI_BANK_CREATE` parameter for update/test mode
    - how the new LIFNR is returned in `ES_MASTER_DATA_CORRECT`
@@ -30,20 +34,21 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
    - all DDIC types in the payload and XML table metadata, especially contact and bank types
    - whether CVI/BP synchronisation is active (SAP KBA 3738190)
 4. SICF: create node `/sap/zvob/v1` with handler `ZCL_VOB_REST_HANDLER`, logon via the technical user.
-5. Technical user (system user) with only: `F_LFA1_APP`, `F_LFA1_GRP` (YBIV, YBCS, YBSP, YBVE), `F_LFA1_BUK` (IE01), `M_LFM1_EKO`, `F_BNKA_MAN`, GOS, `S_ICF`. Basis to confirm.
+5. Technical user (system user) with minimum read permissions for lookup tables plus the existing vendor permissions: `F_LFA1_APP`, `F_LFA1_GRP` (YBIV, YBCS, YBSP, YBVE), `F_LFA1_BUK` (onboarding-enabled codes), `M_LFM1_EKO`, `F_BNKA_MAN` only if bank creation remains enabled, GOS, `S_ICF`. Basis to confirm. The lookup endpoints do not return vendor names or bank-account details.
 6. Cloud Connector: map a virtual host to ECC and expose **only** the path `/sap/zvob/v1/`.
 7. BTP destination `VOB_ECC` (OnPremise, basic auth with the technical user, URL = virtual host).
 
 ## Test sequence in DEV
 
 1. Admin page → **Test SAP connection** (calls `/ping`).
-2. Simulate one vendor per account group (YBIV, YBCS, YBSP, YBVE) from the Finance step.
-3. Create one test vendor per account group; check in XK03 (address, bank, company code IE01, purchasing org, payment terms).
-4. Retry the same request: must return `ALREADY_CREATED`, no second vendor.
-5. Run ABAP Unit for `ZCL_VOB_DUPLICATE_CHECK`: identifier normalisation, no database call for an empty query, and preservation of a blocking result. These tests use a store double and no real vendor data. Record actual test counts and results from DEV.
-6. Simulate with a missing bank, then verify no BNKA/vendor/request-log change was committed. Simulate with each RCT/CIS setup; the withholding-tax mapping is still a `VERIFY IN DEV` integration gap and must be completed/validated before go-live.
-7. Upload a synthetic PDF, verify GOS in XK03, force an attachment error and check HTTP/business error reporting. The REST attachment route must not report success on a failed result.
-8. Inject a failure before the single commit and verify neither the vendor nor the request-log record persists. Repeat and run two concurrent calls; confirm one vendor number.
+2. Verify the five GET lookup endpoints through BTP; compare company codes, purchasing orgs, exact country/key BNKA results and LFB1/LFM1 aggregates with SE16N. Keep codes disabled in VOB until configured.
+3. Simulate one vendor per account group (YBIV, YBCS, YBSP, YBVE) from the Finance step.
+4. Create one test vendor per account group; check in XK03 (address, bank, selected company code, purchasing org, payment terms).
+5. Retry the same request: must return `ALREADY_CREATED`, no second vendor.
+6. Run ABAP Unit for `ZCL_VOB_DUPLICATE_CHECK`: identifier normalisation, no database call for an empty query, and preservation of a blocking result. These tests use a store double and no real vendor data. Record actual test counts and results from DEV.
+7. Simulate with a missing bank, then verify no BNKA/vendor/request-log change was committed. Simulate with each RCT/CIS setup; the withholding-tax mapping is still a `VERIFY IN DEV` integration gap and must be completed/validated before go-live.
+8. Upload a synthetic PDF, verify GOS in XK03, force an attachment error and check HTTP/business error reporting. The REST attachment route must not report success on a failed result.
+9. Inject a failure before the single commit and verify neither the vendor nor the request-log record persists. Repeat and run two concurrent calls; confirm one vendor number.
 
 ## Local verification limits
 

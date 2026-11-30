@@ -40,7 +40,9 @@ function buildVendorPayload (r, cfg = {}, { testRun = false } = {}) {
     },
     bank: {
       country: r.iban ? r.iban.slice(0, 2) : r.country,
-      bankKey: (derived && derived.sortCode) || r.sortCode || r.bic || '',
+      // BNKA-BANKL is a SAP bank key. BIC/SWIFT is BNKA-SWIFT and must never
+      // be substituted as a bank key when the local IBAN has no sort code.
+      bankKey: (derived && derived.sortCode) || r.sortCode || '',
       bankAccount: (derived && derived.accountNo) || r.bankAccountNo || '',
       iban: r.iban || '',
       swift: r.bic || '',
@@ -60,7 +62,8 @@ function buildVendorPayload (r, cfg = {}, { testRun = false } = {}) {
       purchasingOrg: r.purchasingOrg || cfg.companyCode?.purchasingOrg || '',
       currency: r.currency,
       paymentTerms: cfg.paymentTerm?.sapKey || '',
-      grBasedInvoiceVerification: r.grBasedIv !== false,
+      grBasedInvoiceVerification: !!r.grBasedIv,
+      automaticPurchaseOrder: !!r.automaticPurchaseOrder,
       salesPerson: r.salesContactName || '',
       phone: r.phone || '',
     },

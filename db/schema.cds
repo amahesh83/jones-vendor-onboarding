@@ -95,7 +95,8 @@ entity VendorRequests : cuid, managed {
   whtType                : String(2);
   whtCode                : String(2);
   purchasingOrg          : String(4);
-  grBasedIv              : Boolean default true;
+  grBasedIv              : Boolean;
+  automaticPurchaseOrder : Boolean;
   createMissingBank      : Boolean default false;
 
   // SAP

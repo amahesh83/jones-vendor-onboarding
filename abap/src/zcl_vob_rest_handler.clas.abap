@@ -34,6 +34,25 @@ CLASS zcl_vob_rest_handler IMPLEMENTATION.
         IF lv_method = 'GET' AND lines( lt_parts ) = 1 AND lt_parts[ 1 ] = 'ping'.
           reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->ping( ) ) ).
 
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 2 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'companies'.
+          reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->company_codes( ) ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 2 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'purchasing-orgs'.
+          reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->purchasing_orgs( ) ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 4 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'banks'.
+          DATA(lt_banks) = lo_service->banks( iv_country = CONV banks( lt_parts[ 3 ] )
+                                               iv_bank_key = CONV bankk( lt_parts[ 4 ] ) ).
+          reply( io_server = server iv_status = 200 iv_json = to_json( lt_banks ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 3 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'recon-accounts'.
+          DATA(ls_recon) = lo_service->recon_accounts( CONV bukrs( lt_parts[ 3 ] ) ).
+          reply( io_server = server iv_status = 200 iv_json = to_json( ls_recon ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 3 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'purchasing-defaults'.
+          DATA(ls_purchasing_defaults) = lo_service->purchasing_defaults( CONV ekorg( lt_parts[ 3 ] ) ).
+          reply( io_server = server iv_status = 200 iv_json = to_json( ls_purchasing_defaults ) ).
+
         ELSEIF lv_method = 'POST' AND lines( lt_parts ) = 1 AND lt_parts[ 1 ] = 'duplicates'.
           reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->duplicates( lv_body ) ) ).
 

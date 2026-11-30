@@ -29,6 +29,24 @@ router.get('/me', handle(async req => {
 }))
 router.get('/dashboard', handle(async req => R.dashboard(actorOf(req))))
 router.get('/config', handle(async req => { actorOf(req); return R.config() }))
+router.get('/sap-company-codes', handle(async req => {
+  const actor = actorOf(req)
+  if (![W.ROLES.REQUESTER, W.ROLES.FINANCE, W.ROLES.ADMIN].some(role => actor.roles.includes(role))) fail(403, 'NOT_ALLOWED', 'You are not allowed to view company-code reference data.')
+  return sap().companyCodes()
+}))
+router.get('/sap-lookups', handle(async req => {
+  const actor = actorOf(req)
+  if (![W.ROLES.BANK_CHECK, W.ROLES.FINANCE, W.ROLES.ADMIN].some(role => actor.roles.includes(role))) fail(403, 'NOT_ALLOWED', 'Finance or bank-verifier access is required for SAP reference data.')
+  const country = String(req.query.country || 'IE').toUpperCase()
+  const companyCode = String(req.query.companyCode || 'IE01').toUpperCase()
+  const purchasingOrg = String(req.query.purchasingOrg || '0002').toUpperCase()
+  const bankKey = String(req.query.bankKey || '').toUpperCase()
+  if (!/^[A-Z]{2}$/.test(country)) fail(422, 'INVALID', 'Choose a valid two-letter country code.')
+  if (!/^[A-Z0-9]{4}$/.test(companyCode)) fail(422, 'INVALID', 'Choose a valid four-character company code.')
+  if (!/^[A-Z0-9]{4}$/.test(purchasingOrg)) fail(422, 'INVALID', 'Choose a valid four-character purchasing org.')
+  if (bankKey && !/^[A-Z0-9][A-Z0-9._-]{0,14}$/.test(bankKey)) fail(422, 'INVALID', 'Choose a valid SAP bank key.')
+  return sap().lookups({ country, companyCode, purchasingOrg, bankKey })
+}))
 router.get('/requests', handle(async req => R.list(actorOf(req), { view: req.query.view, q: req.query.q })))
 
 router.get('/requests/export.csv', async (req, res, next) => {
@@ -60,7 +78,12 @@ router.post('/requests/:id/send-back', handle(async req => R.decide(actorOf(req)
 router.post('/requests/:id/reject', handle(async req => R.decide(actorOf(req), req.params.id, 'reject', req.body || {})))
 router.post('/requests/:id/bank-verification', handle(async req => R.recordBankVerification(actorOf(req), req.params.id, req.body || {})))
 router.post('/requests/:id/finance', handle(async req => R.setFinanceData(actorOf(req), req.params.id, req.body || {})))
-router.post('/requests/:id/simulate', handle(async req => R.simulate(actorOf(req), req.params.id)))
+router.post('/requests/:id/simulate', handle(async req => {
+  const cds = require('@sap/cds')
+  const correlationId = String(req.headers['x-correlation-id'] || cds.utils.uuid()).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 80)
+  if (cds.context) cds.context.vobCorrelationId = correlationId
+  return R.simulate(actorOf(req), req.params.id, correlationId)
+}))
 router.post('/requests/:id/duplicate-justification', handle(async req => R.justifyDuplicate(actorOf(req), req.params.id, req.body?.text)))
 router.post('/requests/:id/retry', handle(async req => after(await R.retry(actorOf(req), req.params.id, req.body || {}), req.params.id)))
 router.post('/requests/:id/admin-reject', handle(async req => R.adminReject(actorOf(req), req.params.id, req.body?.reason)))

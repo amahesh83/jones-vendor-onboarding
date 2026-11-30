@@ -33,9 +33,69 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
            END OF ty_match,
            BEGIN OF ty_duplicates,
              matches TYPE STANDARD TABLE OF ty_match WITH DEFAULT KEY,
-           END OF ty_duplicates.
+           END OF ty_duplicates,
+           BEGIN OF ty_company_code,
+             code TYPE bukrs,
+             name TYPE butxt,
+             country TYPE land1,
+             currency TYPE waers,
+           END OF ty_company_code,
+           tt_company_codes TYPE STANDARD TABLE OF ty_company_code WITH DEFAULT KEY,
+           BEGIN OF ty_purchasing_org,
+             code TYPE ekorg,
+             name TYPE ekotx,
+             company_code TYPE bukrs,
+           END OF ty_purchasing_org,
+           tt_purchasing_orgs TYPE STANDARD TABLE OF ty_purchasing_org WITH DEFAULT KEY,
+           BEGIN OF ty_bank,
+             country TYPE banks,
+             bank_key TYPE bankk,
+             name TYPE banka,
+             swift TYPE swift,
+           END OF ty_bank,
+           tt_banks TYPE STANDARD TABLE OF ty_bank WITH DEFAULT KEY,
+           BEGIN OF ty_recon_account,
+             account TYPE akont,
+             vendor_count TYPE i,
+           END OF ty_recon_account,
+           tt_recon_accounts TYPE STANDARD TABLE OF ty_recon_account WITH DEFAULT KEY,
+           BEGIN OF ty_value_count,
+             value TYPE c LENGTH 20,
+             vendor_count TYPE i,
+           END OF ty_value_count,
+           tt_value_counts TYPE STANDARD TABLE OF ty_value_count WITH DEFAULT KEY,
+           BEGIN OF ty_recon_lookup,
+             company_code TYPE bukrs,
+             total_vendors TYPE i,
+             uniform TYPE abap_bool,
+             default_account TYPE akont,
+             accounts TYPE tt_recon_accounts,
+             payment_methods TYPE tt_value_counts,
+             payment_methods_default TYPE dzwels,
+             company_payment_terms TYPE tt_value_counts,
+             company_payment_terms_default TYPE dzterm,
+           END OF ty_recon_lookup,
+           BEGIN OF ty_purchasing_lookup,
+             purchasing_org TYPE ekorg,
+             total_vendors TYPE i,
+             payment_terms TYPE tt_value_counts,
+             payment_terms_default TYPE dzterm,
+             currency_values TYPE tt_value_counts,
+             currency_default TYPE waers,
+             gr_based_iv_values TYPE tt_value_counts,
+             gr_based_iv_uniform TYPE abap_bool,
+             gr_based_iv_default TYPE abap_bool,
+             automatic_po_values TYPE tt_value_counts,
+             automatic_po_uniform TYPE abap_bool,
+             automatic_po_default TYPE abap_bool,
+           END OF ty_purchasing_lookup.
 
     METHODS ping RETURNING VALUE(rs_ping) TYPE ty_ping.
+    METHODS company_codes RETURNING VALUE(rt_codes) TYPE tt_company_codes.
+    METHODS purchasing_orgs RETURNING VALUE(rt_orgs) TYPE tt_purchasing_orgs.
+    METHODS banks IMPORTING iv_country TYPE banks iv_bank_key TYPE bankk RETURNING VALUE(rt_banks) TYPE tt_banks.
+    METHODS recon_accounts IMPORTING iv_company_code TYPE bukrs RETURNING VALUE(rs_lookup) TYPE ty_recon_lookup.
+    METHODS purchasing_defaults IMPORTING iv_purchasing_org TYPE ekorg RETURNING VALUE(rs_lookup) TYPE ty_purchasing_lookup.
     METHODS duplicates IMPORTING iv_json TYPE string RETURNING VALUE(rs_dup) TYPE ty_duplicates.
     METHODS create_vendor IMPORTING iv_json TYPE string RETURNING VALUE(rs_result) TYPE ty_result.
     METHODS read_vendor IMPORTING iv_lifnr TYPE lifnr RETURNING VALUE(rs_result) TYPE ty_result.
@@ -66,7 +126,8 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
              END OF company_data,
              BEGIN OF purchasing,
                purchasing_org TYPE ekorg, currency TYPE waers, payment_terms TYPE dzterm,
-               gr_based_invoice_verification TYPE abap_bool, sales_person TYPE everk, phone TYPE telf1,
+               gr_based_invoice_verification TYPE abap_bool, automatic_purchase_order TYPE abap_bool,
+               sales_person TYPE everk, phone TYPE telf1,
              END OF purchasing,
            END OF ty_payload.
 
@@ -84,6 +145,97 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     rs_ping = VALUE #( ok = abap_true system = sy-sysid client = sy-mandt release = sy-saprl user = sy-uname ).
   ENDMETHOD.
 
+  METHOD company_codes.
+    SELECT bukrs AS code butxt AS name land1 AS country waers AS currency
+      FROM t001
+      ORDER BY bukrs
+      INTO CORRESPONDING FIELDS OF TABLE @rt_codes.
+  ENDMETHOD.
+
+  METHOD purchasing_orgs.
+    " VERIFY IN DEV: T024E-EKOTX and T024E-BUKRS are present and describe the intended mapping.
+    SELECT ekorg AS code ekotx AS name bukrs AS company_code
+      FROM t024e
+      ORDER BY ekorg
+      INTO CORRESPONDING FIELDS OF TABLE @rt_orgs.
+  ENDMETHOD.
+
+  METHOD banks.
+    " Exact lookup only: do not expose/download a country's full bank directory.
+    " VERIFY IN DEV: BNKA-BANKL technical type is BANKK in this ECC release.
+    SELECT SINGLE banks bankl banka swift
+      FROM bnka
+      WHERE banks = @iv_country AND bankl = @iv_bank_key
+      INTO @DATA(ls_bank_row).
+    IF sy-subrc = 0.
+      APPEND VALUE #( country = ls_bank_row-banks bank_key = ls_bank_row-bankl
+                      name = ls_bank_row-banka swift = ls_bank_row-swift ) TO rt_banks.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD recon_accounts.
+    " VERIFY IN DEV: LFB1-ZWELS and LFB1-ZTERM table fields on ECC 6.0 EHP8.
+    rs_lookup-company_code = iv_company_code.
+    SELECT COUNT( * ) FROM lfb1 WHERE bukrs = @iv_company_code INTO @rs_lookup-total_vendors.
+    SELECT akont AS account COUNT( * ) AS vendor_count
+      FROM lfb1
+      WHERE bukrs = @iv_company_code AND akont <> @space
+      GROUP BY akont
+      INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-accounts.
+    IF lines( rs_lookup-accounts ) = 1 AND rs_lookup-accounts[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-uniform = abap_true.
+      rs_lookup-default_account = rs_lookup-accounts[ 1 ]-account.
+    ENDIF.
+    SELECT zwels AS value COUNT( * ) AS vendor_count
+      FROM lfb1
+      WHERE bukrs = @iv_company_code AND zwels <> @space
+      GROUP BY zwels
+      INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-payment_methods.
+    IF lines( rs_lookup-payment_methods ) = 1 AND rs_lookup-payment_methods[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-payment_methods_default = CONV dzwels( rs_lookup-payment_methods[ 1 ]-value ).
+    ENDIF.
+    SELECT zterm AS value COUNT( * ) AS vendor_count
+      FROM lfb1
+      WHERE bukrs = @iv_company_code AND zterm <> @space
+      GROUP BY zterm
+      INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-company_payment_terms.
+    IF lines( rs_lookup-company_payment_terms ) = 1 AND rs_lookup-company_payment_terms[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-company_payment_terms_default = CONV dzterm( rs_lookup-company_payment_terms[ 1 ]-value ).
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD purchasing_defaults.
+    " VERIFY IN DEV: LFM1-WEBRE and LFM1-KZAUT technical fields and their values.
+    rs_lookup-purchasing_org = iv_purchasing_org.
+    SELECT COUNT( * ) FROM lfm1 WHERE ekorg = @iv_purchasing_org INTO @rs_lookup-total_vendors.
+    SELECT zterm AS value COUNT( * ) AS vendor_count
+      FROM lfm1 WHERE ekorg = @iv_purchasing_org AND zterm <> @space
+      GROUP BY zterm INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-payment_terms.
+    IF lines( rs_lookup-payment_terms ) = 1 AND rs_lookup-payment_terms[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-payment_terms_default = CONV dzterm( rs_lookup-payment_terms[ 1 ]-value ).
+    ENDIF.
+    SELECT waers AS value COUNT( * ) AS vendor_count
+      FROM lfm1 WHERE ekorg = @iv_purchasing_org AND waers <> @space
+      GROUP BY waers INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-currency_values.
+    IF lines( rs_lookup-currency_values ) = 1 AND rs_lookup-currency_values[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-currency_default = CONV waers( rs_lookup-currency_values[ 1 ]-value ).
+    ENDIF.
+    SELECT webre AS value COUNT( * ) AS vendor_count
+      FROM lfm1 WHERE ekorg = @iv_purchasing_org
+      GROUP BY webre INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-gr_based_iv_values.
+    IF lines( rs_lookup-gr_based_iv_values ) = 1 AND rs_lookup-gr_based_iv_values[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-gr_based_iv_uniform = abap_true.
+      rs_lookup-gr_based_iv_default = COND #( WHEN rs_lookup-gr_based_iv_values[ 1 ]-value = 'X' THEN abap_true ELSE abap_false ).
+    ENDIF.
+    SELECT kzaut AS value COUNT( * ) AS vendor_count
+      FROM lfm1 WHERE ekorg = @iv_purchasing_org
+      GROUP BY kzaut INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-automatic_po_values.
+    IF lines( rs_lookup-automatic_po_values ) = 1 AND rs_lookup-automatic_po_values[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-automatic_po_uniform = abap_true.
+      rs_lookup-automatic_po_default = COND #( WHEN rs_lookup-automatic_po_values[ 1 ]-value = 'X' THEN abap_true ELSE abap_false ).
+    ENDIF.
+  ENDMETHOD.
+
   METHOD duplicates.
     DATA ls_query TYPE zif_vob_duplicate_store=>ty_query.
     /ui2/cl_json=>deserialize( EXPORTING json = iv_json pretty_name = /ui2/cl_json=>pretty_mode-camel_case CHANGING data = ls_query ).
@@ -95,12 +247,20 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     DATA ls_p TYPE ty_payload.
     /ui2/cl_json=>deserialize( EXPORTING json = iv_json pretty_name = /ui2/cl_json=>pretty_mode-camel_case CHANGING data = ls_p ).
 
-    IF ls_p-request_id IS INITIAL OR ls_p-company_code <> 'IE01'
+    IF ls_p-request_id IS INITIAL OR ls_p-company_code IS INITIAL
       OR ( ls_p-account_group <> 'YBIV' AND ls_p-account_group <> 'YBCS'
        AND ls_p-account_group <> 'YBSP' AND ls_p-account_group <> 'YBVE' ).
       rs_result-has_errors = abap_true.
       rs_result-result = 'ERROR'.
-      APPEND VALUE #( type = 'E' text = 'Request ID, IE01 and an allowed account group are required.' ) TO rs_result-messages.
+      APPEND VALUE #( type = 'E' text = 'Request ID, a company code and an allowed account group are required.' ) TO rs_result-messages.
+      RETURN.
+    ENDIF.
+    SELECT SINGLE bukrs FROM t001 WHERE bukrs = @ls_p-company_code INTO @DATA(lv_company_code).
+    IF sy-subrc <> 0 OR ls_p-company_data-company_code <> ls_p-company_code.
+      rs_result-has_errors = abap_true.
+      rs_result-result = 'ERROR'.
+      APPEND VALUE #( type = 'E' id = 'F2' number = '001'
+                      text = |Company code { ls_p-company_code } is not a valid, matching SAP company code.| field = 'companyCode' ) TO rs_result-messages.
       RETURN.
     ENDIF.
     " VERIFY IN DEV: generic ENQUEUE_E_TABLE lock key layout and scope for ZVOB_REQLOG.
@@ -193,11 +353,9 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     DATA ls_vendor TYPE vmds_ei_extern.
     ls_vendor-header-object_task = 'I'.
     ls_vendor-central_data-central-data-ktokk = is_p-account_group.
-    ls_vendor-central_data-central-data-sortl = is_p-central-search_term.
     ls_vendor-central_data-central-data-stceg = is_p-central-vat_number.
     ls_vendor-central_data-central-data-stcd1 = is_p-central-company_reg_no.
     ls_vendor-central_data-central-datax-ktokk = abap_true.
-    ls_vendor-central_data-central-datax-sortl = abap_true.
     ls_vendor-central_data-central-datax-stceg = abap_true.
     ls_vendor-central_data-central-datax-stcd1 = abap_true.
 
@@ -212,8 +370,8 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     " Bank: VERIFY IN DEV structure CVIS_EI_BANKDETAIL / IBAN field name
     APPEND VALUE #( task = 'I'
                     data_key = VALUE #( banks = is_p-bank-country bankl = is_p-bank-bank_key bankn = is_p-bank-bank_account )
-                    data = VALUE #( koinh = is_p-bank-account_holder iban = is_p-bank-iban swift = is_p-bank-swift )
-                    datax = VALUE #( koinh = abap_true iban = abap_true swift = abap_true ) )
+                    data = VALUE #( koinh = is_p-bank-account_holder iban = is_p-bank-iban )
+                    datax = VALUE #( koinh = abap_true iban = abap_true ) )
       TO ls_vendor-central_data-bankdetail-bankdetails.
 
     " Company code data
@@ -228,8 +386,9 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     APPEND VALUE #( task = 'I'
                     data_key = VALUE #( ekorg = is_p-purchasing-purchasing_org )
                     data = VALUE #( waers = is_p-purchasing-currency zterm = is_p-purchasing-payment_terms
-                                    webre = is_p-purchasing-gr_based_invoice_verification verkf = is_p-purchasing-sales_person telf1 = is_p-purchasing-phone )
-                    datax = VALUE #( waers = abap_true zterm = abap_true webre = abap_true verkf = abap_true telf1 = abap_true ) )
+                                    webre = is_p-purchasing-gr_based_invoice_verification kzaut = is_p-purchasing-automatic_purchase_order
+                                    verkf = is_p-purchasing-sales_person telf1 = is_p-purchasing-phone )
+                    datax = VALUE #( waers = abap_true zterm = abap_true webre = abap_true kzaut = abap_true verkf = abap_true telf1 = abap_true ) )
       TO ls_vendor-purchasing_data-purchasing.
 
     " Withholding tax (RCT / CIS): VERIFY IN DEV structure VMDS_EI_WTAX_TYPE under company data
@@ -238,6 +397,11 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD ensure_bank.
+    IF is_p-bank-country IS INITIAL OR is_p-bank-bank_key IS INITIAL.
+      APPEND VALUE #( type = 'E' id = 'AR' number = '190'
+                      text = 'Bank country and SAP bank key are required. A BIC is not a bank key.' field = 'bank.bankKey' ) TO ct_messages.
+      RETURN.
+    ENDIF.
     SELECT SINGLE bankl FROM bnka WHERE banks = @is_p-bank-country AND bankl = @is_p-bank-bank_key INTO @DATA(lv_bankl).
     IF sy-subrc = 0.
       RETURN.
@@ -304,7 +468,7 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     ENDIF.
     ls_document-obj_descr = ls_input-file_name.
     ls_document-obj_langu = sy-langu.
-    ls_document-objlen = xstrlen( lv_binary ).
+    ls_document-doc_size = xstrlen( lv_binary ).
     APPEND VALUE #( line = |&SO_FILENAME={ ls_input-file_name }| ) TO lt_headers.
     APPEND VALUE #( line = '&SO_FORMAT=BIN' ) TO lt_headers.
     CALL FUNCTION 'SO_DOCUMENT_INSERT_API1'

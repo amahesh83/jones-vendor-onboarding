@@ -579,14 +579,21 @@ async function recordBankVerification (actor, id, input) {
 function financeDefaults (r, cfg) {
   const at = byCode(cfg.accountTypes, r.accountType)
   const cc = cfg.companyCodes.find(c => c.code === r.companyCode)
+  // Synthetic values keep the local/demo journey runnable. They are returned
+  // only by the mock SAP profile and must never be used by the HTTP adapter.
+  const mockSap = cds.env.requires?.vob?.sap === 'mock'
   const whtType = r.whtType ?? (at?.subcontractor ? (r.country === 'GB' ? 'CI' : at.whtType) : null)
+  const configuredRecon = at?.reconAccount && !/^0+$/.test(at.reconAccount) ? at.reconAccount : ''
   return {
-    reconAccount: r.reconAccount || at?.reconAccount || '',
-    paymentMethods: r.paymentMethods || (r.country === 'IE' || r.country === 'GB' ? 'T' : 'U'),
+    reconAccount: r.reconAccount && !/^0+$/.test(r.reconAccount) ? r.reconAccount : configuredRecon || (mockSap ? '9999999999' : ''),
+    paymentMethods: r.paymentMethods || (mockSap ? 'T' : ''),
     whtType: whtType || '',
     whtCode: r.whtCode || '',
-    purchasingOrg: r.purchasingOrg || cc?.purchasingOrg || '',
-    grBasedIv: r.grBasedIv !== false,
+    // A company-code configuration is authoritative. Older requests may
+    // contain the former 1000 fallback even though IE01 is configured for 0002.
+    purchasingOrg: cc?.purchasingOrg || r.purchasingOrg || '',
+    grBasedIv: r.grBasedIv == null ? (mockSap ? true : null) : r.grBasedIv === true,
+    automaticPurchaseOrder: r.automaticPurchaseOrder == null ? (mockSap ? true : null) : r.automaticPurchaseOrder === true,
     createMissingBank: !!r.createMissingBank,
   }
 }
@@ -604,13 +611,20 @@ async function setFinanceData (actor, id, input) {
   const errors = {}
   if (input.reconAccount !== undefined) { if (!/^\d{1,10}$/.test(String(input.reconAccount))) errors.reconAccount = 'Reconciliation accounts are up to 10 digits.'; else patch.reconAccount = String(input.reconAccount) }
   if (input.paymentMethods !== undefined) { if (!/^[A-Z0-9]{0,10}$/i.test(String(input.paymentMethods))) errors.paymentMethods = 'Use payment method letters only, for example T.'; else patch.paymentMethods = String(input.paymentMethods).toUpperCase() }
-  if (input.purchasingOrg !== undefined) { if (!/^[A-Z0-9]{0,4}$/i.test(String(input.purchasingOrg))) errors.purchasingOrg = 'A purchasing org has up to 4 characters.'; else patch.purchasingOrg = String(input.purchasingOrg).toUpperCase() }
+  if (input.purchasingOrg !== undefined) {
+    const configured = cfg.companyCodes.find(c => c.code === r.companyCode)?.purchasingOrg
+    const value = String(input.purchasingOrg).toUpperCase()
+    if (!/^[A-Z0-9]{0,4}$/i.test(value)) errors.purchasingOrg = 'A purchasing org has up to 4 characters.'
+    else if (configured && value !== configured) errors.purchasingOrg = `Company code ${r.companyCode} uses purchasing org ${configured}.`
+    else patch.purchasingOrg = value
+  }
   if (input.whtType !== undefined || input.whtCode !== undefined) {
     const t = input.whtType ?? r.whtType, c = input.whtCode ?? r.whtCode
     if (c && !cfg.whtCodes.find(w => w.companyCode === r.companyCode && w.whtType === t && w.code === c)) errors.whtCode = 'Choose a withholding tax code from the list.'
     else { patch.whtType = t || null; patch.whtCode = c || null }
   }
   if (input.grBasedIv !== undefined) patch.grBasedIv = !!input.grBasedIv
+  if (input.automaticPurchaseOrder !== undefined) patch.automaticPurchaseOrder = !!input.automaticPurchaseOrder
   if (input.createMissingBank !== undefined) patch.createMissingBank = !!input.createMissingBank
   if (Object.keys(errors).length) fail(422, 'INVALID', 'Please check the finance data.', { errors })
   patch.sapSimulatedOk = false
@@ -628,7 +642,7 @@ async function payloadFor (r, cfg, testRun) {
   }, { testRun })
 }
 
-async function simulate (actor, id) {
+async function simulate (actor, id, correlationId) {
   const r = await load(id)
   if (r.status === 'PENDING_FINANCE') {
     const can = await canAct(actor, r, await decisionsOf(id))
@@ -639,13 +653,21 @@ async function simulate (actor, id) {
   let out
   try {
     const res = await sap().createVendor(payload)
-    out = { ok: true, messages: res.messages || [], plain: 'SAP checked everything and found no errors. Nothing was saved.' }
+    out = { ok: true, kind: 'OK', remoteStatus: 200, correlationId, messages: res.messages || [], plain: 'SAP checked the submitted vendor fields against ECC in real time. No errors found; nothing was saved.' }
   } catch (e) {
-    out = { ok: false, messages: e.messages || [{ type: 'E', text: e.message }], plain: plainEnglish(e.messages || [{ type: 'E', text: e.message }]) }
+    const messages = (e.messages || [{ type: 'E', id: 'SAP', text: e.message || 'SAP rejected the supplied data.' }]).map(m => ({
+      type: String(m.type || 'E').slice(0, 1), id: String(m.id || '').slice(0, 12), number: String(m.number || '').slice(0, 12),
+      field: String(m.field || '').slice(0, 120), text: redactKnownBankValues(String(m.text || 'SAP rejected the supplied data.').slice(0, 1000), r),
+    }))
+    const plain = redactKnownBankValues(plainEnglish(messages), r)
+    out = { ok: false, kind: e.kind || 'UNKNOWN', remoteStatus: e.remoteStatus || null, correlationId, messages, plain }
+    // Deliberately log only a redacted summary. Never log SDK exceptions,
+    // request payloads, authorization headers or raw vendor/bank values.
+    LOG.error(`SAP_SIMULATION_FAILED ${JSON.stringify({ correlationId, requestId: id, requestNumber: r.requestNumber, kind: out.kind, remoteStatus: out.remoteStatus, messages: messages.map(({ type, id, number, field, text }) => ({ type, id, number, field, text })) })}`)
   }
   out.at = iso(now())
   await UPDATE(E.R).set({ sapSimulatedOk: out.ok, sapSimulatedAt: out.at, sapSimulationJson: JSON.stringify(out) }).where({ ID: id })
-  await U.audit(id, actor, 'SAP_SIMULATED', out.ok ? 'SAP simulation passed' : `SAP simulation failed: ${out.plain}`)
+  await U.audit(id, actor, 'SAP_SIMULATED', out.ok ? 'SAP simulation passed' : `SAP simulation failed: ${out.plain}`, { kind: out.kind, remoteStatus: out.remoteStatus, correlationId: out.correlationId, fields: out.messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field, text: m.text })) })
   return out
 }
 
@@ -716,11 +738,11 @@ async function createInSap (id, { attempt = 1 } = {}) {
     if (e.kind === 'TRANSIENT' && attempt < delays().length) throw e
   }
   if (error) {
-    const messages = error.messages || [{ type: 'E', text: error.message }]
-    const plain = plainEnglish(messages)
+    const messages = (error.messages || [{ type: 'E', text: error.message || 'SAP rejected the supplied data.' }]).map(m => ({ ...m, text: redactKnownBankValues(String(m.text || '').slice(0, 1000), r) }))
+    const plain = redactKnownBankValues(plainEnglish(messages), r)
     await tx(async () => {
       await UPDATE(E.R).set({ status: 'SAP_ERROR', sapMessagesJson: JSON.stringify({ messages, plain, kind: error.kind || 'UNKNOWN' }) }).where({ ID: id })
-      await U.audit(id, U.SYSTEM, 'SAP_ERROR', plain, { messages })
+      await U.audit(id, U.SYSTEM, 'SAP_ERROR', plain, { kind: error.kind || 'UNKNOWN', remoteStatus: error.remoteStatus || null, fields: messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field, text: m.text })) })
       const link = `${base(cfg)}/internal/#/admin/sap-errors`
       await mail.send({ to: await mail.roleRecipients(W.ROLES.ADMIN), template: 'sapError', requestId: id, actionUrl: link, data: { companyName: r.companyName, ref: r.requestNumber, message: plain, link } })
     })
@@ -952,9 +974,9 @@ async function detail (actor, id, { revealBank = false } = {}) {
     if (!parsed) return null
     return {
       ok: typeof parsed.ok === 'boolean' ? parsed.ok : undefined,
-      at: parsed.at, kind: parsed.kind, result: parsed.result,
+      at: parsed.at, kind: parsed.kind, remoteStatus: parsed.remoteStatus, correlationId: parsed.correlationId, result: parsed.result,
       plain: redactKnownBankValues(parsed.plain, r),
-      messages: Array.isArray(parsed.messages) ? parsed.messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field })) : [],
+      messages: Array.isArray(parsed.messages) ? parsed.messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field, text: redactKnownBankValues(String(m.text || '').slice(0, 1000), r) })) : [],
     }
   }
   const visibleDocuments = reveal ? documents : documents.map(d => d.docType === 'BANK_LETTER' ? { ...d, fileName: 'Bank evidence.pdf' } : d)

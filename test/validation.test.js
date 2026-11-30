@@ -3,6 +3,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const V = require('../srv/lib/validation')
 const W = require('../srv/lib/workflow')
+const { buildVendorPayload } = require('../srv/lib/sap/mapping')
 
 test('IBAN: valid examples pass, typos fail', () => {
   assert.equal(V.checkIban('IE29 AIBK 9311 5212 3456 78'), undefined)
@@ -17,6 +18,15 @@ test('IBAN: IE/GB derive sort code and account', () => {
   assert.deepEqual(d, { country: 'IE', bankCode: 'AIBK', sortCode: '931152', accountNo: '12345678' })
   assert.equal(V.formatSortCode('931152'), '93-11-52')
   assert.equal(V.checkIban(V.makeIban('IE', 'AIBK93115299887766')), undefined)
+})
+
+test('SAP mapping never substitutes a BIC for a missing SAP bank key', () => {
+  const payload = buildVendorPayload({
+    companyName: 'Acme Test Supplies Ltd', companyCode: 'IE01', accountType: 'YBIV', country: 'FR',
+    iban: 'FR1420041010050500013M02606', bic: 'AIBKIE2D',
+  })
+  assert.equal(payload.bank.swift, 'AIBKIE2D')
+  assert.equal(payload.bank.bankKey, '')
 })
 
 test('BIC, VAT, postcodes, UTR', () => {

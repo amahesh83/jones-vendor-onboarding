@@ -39,6 +39,23 @@ async function ping () {
   return { ok: true, system: 'MOCK', client: '300', release: '750', user: 'VOB_TECH', messages: [{ type: 'S', text: 'Connected to the mock SAP system (no real SAP).' }] }
 }
 
+async function lookups ({ country = 'IE', companyCode = 'IE01', bankKey = '' } = {}) {
+  return {
+    source: 'MOCK',
+    companyCodes: [{ code: 'IE01', name: "H. A. O'Neil Limited", country: 'IE', currency: 'EUR' }],
+    purchasingOrgs: [{ code: '0002', name: 'Jones Eng Ltd Purc', companyCode: 'IE01' }],
+    banks: bankKey ? [{ country, bankKey, name: 'Synthetic mock bank key', swift: '' }] : [],
+    // These fixtures are intentionally synthetic and exist only for demo/test
+    // workflows. Production defaults are read from the connected ECC system.
+    reconAccounts: { companyCode, totalVendors: 1, uniform: true, defaultAccount: '9999999999', accounts: [{ account: '9999999999', count: 1 }] },
+    purchasingDefaults: { purchasingOrg: '0002', totalVendors: 1, paymentTerms: [{ value: 'NT30', count: 1 }], currencies: [{ value: 'EUR', count: 1 }], grBasedIvUniform: true, grBasedIvDefault: true, automaticPoUniform: true, automaticPoDefault: true },
+  }
+}
+
+async function companyCodes () {
+  return { source: 'MOCK', companyCodes: [{ code: 'IE01', name: "H. A. O'Neil Limited", country: 'IE', currency: 'EUR' }] }
+}
+
 async function duplicates ({ name, postCode, vatNumber, iban }) {
   const matches = []
   const nName = V.normalizeName(name), nPost = String(postCode || '').replace(/\s/g, '').toUpperCase()
@@ -106,4 +123,4 @@ async function addAttachment (lifnr, { fileName, mimeType, contentBase64 }) {
   return { ok: true, messages: [{ type: 'S', text: `${fileName} attached to vendor ${lifnr}` }] }
 }
 
-module.exports = { kind: 'mock', ping, duplicates, createVendor, getVendor, addAttachment, reset, _vendors: () => vendors }
+module.exports = { kind: 'mock', ping, lookups, companyCodes, duplicates, createVendor, getVendor, addAttachment, reset, _vendors: () => vendors }

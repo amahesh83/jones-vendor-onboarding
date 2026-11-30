@@ -101,6 +101,7 @@ describe('vendor onboarding journey', () => {
     await fails(POST(`/api/internal/requests/${id}/approve`, {}, as('fiona')), 409, /Simulate/)
     d = (await GET(`/api/internal/requests/${id}`, as('fiona'))).data
     assert.equal(d.data.iban.includes('•'), true)
+    assert.equal(d.finance.purchasingOrg, '0002')
     const full = (await GET(`/api/internal/requests/${id}?reveal=bank`, as('fiona'))).data
     assert.equal(full.data.iban, 'IE29AIBK93115212345678')
     await fails(GET(`/api/internal/requests/${id}?reveal=bank`, as('rachel')), 403)
@@ -137,8 +138,10 @@ describe('vendor onboarding journey', () => {
     const serialized = JSON.stringify(detail)
     for (const secret of [secretIban, separatedIban, separatedSortCode, '931152', secretPhone, secretBic, 'Callback Sentinel']) assert.ok(!serialized.includes(secret), `request detail exposed ${secret}`)
     assert.ok(!serialized.includes(`evidence-${secretIban}`))
-    assert.ok(detail.simulation.messages.every(m => m.text === undefined))
-    assert.ok(detail.sap.messages.every(m => m.text === undefined))
+    assert.ok(detail.simulation.messages.every(m => typeof m.text === 'string'))
+    assert.ok(detail.sap.messages.every(m => typeof m.text === 'string'))
+    assert.ok(detail.simulation.messages[0].text.includes('[restricted]'))
+    assert.ok(detail.sap.messages[0].text.includes('[restricted]'))
     assert.ok(detail.request.businessReason.includes('[restricted]'))
     assert.ok(detail.request.rejectReason.includes('[restricted]'))
     assert.equal(detail.data.iban.includes('•'), true)
@@ -232,7 +235,8 @@ describe('vendor onboarding journey', () => {
     await R.idle()
     let d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
     assert.equal(d.request.status, 'SAP_ERROR')
-    assert.match(d.sap.plain, /doesn't know this bank/)
+    assert.match(d.sap.plain, /does not have this bank key/)
+    assert.ok(d.sap.messages.some(m => m.field === 'bank.bankKey' && /does not exist/.test(m.text)))
     await POST(`/api/internal/requests/${x}/retry`, { createMissingBank: true }, as('adam'))
     await R.idle()
     d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data

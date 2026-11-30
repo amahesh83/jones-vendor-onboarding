@@ -180,6 +180,12 @@
     if (!opts.keep) app.innerHTML = html`<div class="wrap" style="padding-top:26px"><div class="skeleton" style="height:180px"></div></div>`
     let d
     try { d = await api(`/api/internal/requests/${id}${opts.reveal ? '?reveal=bank' : ''}`) } catch (e) { app.innerHTML = html`<div class="wrap" style="padding-top:30px">${errorBox(e)}</div>`; return }
+    let sapLookups = null, sapLookupError = ''
+    if (d.allowed.finance) {
+      const bankCountry = String(d.data.iban || d.request.country || 'IE').slice(0, 2).toUpperCase()
+      const bankKey = d.bankRevealed ? (V.deriveFromIban(d.data.iban || '')?.sortCode || d.data.sortCode || '') : ''
+      try { sapLookups = await api(`/api/internal/sap-lookups?country=${encodeURIComponent(bankCountry)}&bankKey=${encodeURIComponent(bankKey)}&companyCode=${encodeURIComponent(d.request.companyCode)}&purchasingOrg=${encodeURIComponent(d.finance.purchasingOrg || '0002')}`) } catch (e) { sapLookupError = e.message || 'SAP reference data could not be loaded.' }
+    }
     if (!CFG) CFG = d.options
     const r = d.request, a = d.allowed, data = d.data
     const changed = new Set(d.changes.map(c => c.key))
@@ -231,7 +237,7 @@
         <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));margin-top:16px;align-items:start">
           <div class="stack">
             ${a.bankCheck ? bankPanel(d, lastBank) : ''}
-            ${a.finance || a.simulate ? financePanel(d, sim) : ''}
+            ${a.finance || a.simulate ? financePanel(d, sim, sapLookups, sapLookupError) : ''}
             ${a.justify ? html`<div class="card" style="border:2px solid var(--warn)"><h3>📝 Why is a new vendor needed?</h3><p class="small muted">An active SAP vendor has the same VAT number or IBAN. Explain why this isn't a duplicate (for example, a separate legal entity).</p><textarea id="justText" aria-label="Why a new vendor is needed" placeholder="e.g. Different legal entity: the SAP vendor is the UK sister company"></textarea><button class="btn btn-warn" id="justBtn" style="margin-top:10px">Record justification</button></div>` : ''}
             ${a.requesterEdit ? html`<div class="card" style="border:2px solid var(--brand)"><h3>🙋 Your review</h3><p class="small muted">Confirm the account type, payment terms and currency the vendor will get. You can change them here before approving.</p>
               <div class="form-grid"><div class="field"><label for="rvType">Account type</label><select id="rvType">${d.options.accountTypes.map(o => html`<option value="${o.code}" ${o.code === r.accountType ? raw('selected') : ''}>${o.label} (${o.code})</option>`)}</select></div>
@@ -338,31 +344,49 @@
     }
   }
 
-  function financePanel (d, sim) {
-    const f = d.finance, r = d.request
+  function financePanel (d, sim, lookups, lookupError) {
+    const f = d.finance
     const wht = d.options.whtCodes.filter(w => !f.whtType || w.whtType === f.whtType)
+    const recon = lookups?.reconAccounts
+    const reconValue = f.reconAccount || (recon?.uniform ? recon.defaultAccount : '')
+    const reconAccounts = [...(recon?.accounts || [])].sort((a, b) => b.vendorCount - a.vendorCount)
+    const paymentMethods = [...(recon?.paymentMethods || [])].sort((a, b) => b.vendorCount - a.vendorCount)
+    const purchasingOrgs = (lookups?.purchasingOrgs || []).filter(p => !p.companyCode || p.companyCode === d.request.companyCode)
+    const currentPorgKnown = purchasingOrgs.some(p => p.code === f.purchasingOrg)
+    const purchasingDefaults = lookups?.purchasingDefaults
+    const liveSap = lookups?.source === 'SAP_ECC'
+    const grBasedIv = f.grBasedIv == null ? !!(purchasingDefaults?.grBasedIvUniform && purchasingDefaults.grBasedIvDefault) : f.grBasedIv
+    const automaticPurchaseOrder = f.automaticPurchaseOrder == null ? !!(purchasingDefaults?.automaticPoUniform && purchasingDefaults.automaticPoDefault) : f.automaticPurchaseOrder
+    const ibanParts = V.deriveFromIban(d.data.iban || '')
+    const bankCountry = ibanParts?.country || d.data.country
+    const bankKey = d.bankRevealed ? (ibanParts?.sortCode || d.data.sortCode || '') : ''
+    const bankMatch = (lookups?.banks || []).find(b => b.country === bankCountry && b.bankKey === bankKey)
     return html`<div class="card" style="border:2px solid var(--ok)">
-      <div class="section-title">${bubble('calc', 'ok')}<div><h3 style="margin:0">Finance data & SAP check</h3><div class="small muted">Defaults come from configuration. Change them if needed, then run the SAP simulation.</div></div></div>
+      <div class="section-title">${bubble('calc', 'ok')}<div><h3 style="margin:0">Finance data & SAP check</h3><div class="small muted">${lookups?.source === 'SAP_ECC' ? 'Reference values are read live from SAP ECC. Simulation validates the complete vendor record.' : 'Synthetic mock reference values are shown in this demo; they do not confirm SAP master data.'}</div></div></div>
+      ${lookupError ? html`<div class="banner bad" role="alert"><span class="i">❌</span><div>SAP reference data is unavailable. Reload this request before simulating. ${lookupError}</div></div>` : ''}
       <div class="form-grid">
-        <div class="field"><label for="fRecon">Reconciliation account</label><input id="fRecon" value="${f.reconAccount}" inputmode="numeric"></div>
-        <div class="field"><label for="fPm">Payment methods</label><input id="fPm" value="${f.paymentMethods}"></div>
-        <div class="field"><label for="fPorg">Purchasing org</label><input id="fPorg" value="${f.purchasingOrg}"></div>
+        <div class="field"><label for="fRecon">Reconciliation account</label><input id="fRecon" value="${reconValue}" inputmode="numeric" list="fReconOptions"><datalist id="fReconOptions">${reconAccounts.map(a => html`<option value="${a.account}">${a.vendorCount} SAP vendor records</option>`)}</datalist><div class="hint">${!liveSap ? 'Synthetic mock value only; no ECC account was queried.' : recon?.uniform ? `All ${recon.totalVendors} SAP vendor records in ${d.request.companyCode} use ${recon.defaultAccount}; this value was suggested.` : `No single value is shared by all SAP vendor records. Suggestions come from ${recon?.totalVendors || 0} company-code records.`}</div></div>
+        <div class="field"><label for="fPm">Payment methods</label><input id="fPm" value="${f.paymentMethods || recon?.paymentMethodsDefault || ''}" list="fPaymentMethodOptions"><datalist id="fPaymentMethodOptions">${paymentMethods.map(m => html`<option value="${m.value}">${m.vendorCount} SAP vendor records</option>`)}</datalist><div class="hint">${!liveSap ? 'Synthetic mock value only; no ECC payment methods were queried.' : recon?.paymentMethodsDefault ? `All ${recon.totalVendors} SAP vendor records use ${recon.paymentMethodsDefault}; suggested from ECC.` : 'No single value is used by every SAP vendor record; choose a listed value or enter an approved value.'}</div></div>
+        <div class="field"><label for="fPorg">Purchasing org</label>${purchasingOrgs.length ? html`<select id="fPorg">${!currentPorgKnown && f.purchasingOrg ? html`<option value="${f.purchasingOrg}" selected>${f.purchasingOrg} · saved value (not in SAP lookup)</option>` : ''}${purchasingOrgs.map(p => html`<option value="${p.code}" ${p.code === f.purchasingOrg ? raw('selected') : ''}>${p.code}${p.name ? ` · ${p.name}` : ''}</option>`)}</select>` : html`<input id="fPorg" value="${f.purchasingOrg}" disabled aria-describedby="porgHelp"><div id="porgHelp" class="hint">SAP returned no purchasing organizations for ${d.request.companyCode}.</div>`}</div>
         <div class="field"><label for="fWht">Withholding tax (RCT / CIS)</label><select id="fWht"><option value="">None</option>${wht.map(w => html`<option value="${w.whtType}|${w.code}" ${w.code === f.whtCode ? raw('selected') : ''}>${w.label}</option>`)}</select></div>
       </div>
-      <label class="check small"><input type="checkbox" id="fGr" ${f.grBasedIv ? raw('checked') : ''}> GR-based invoice verification</label>
+      ${bankKey && lookups?.source === 'SAP_ECC' ? html`<div class="banner ${bankMatch ? 'ok' : 'warn'}" role="status" style="margin-top:12px"><span class="i">${bankMatch ? '✅' : '🏦'}</span><div>${bankMatch ? html`Bank key ${bankKey} is present in SAP BNKA${bankMatch.name ? ` · ${bankMatch.name}` : ''}.` : `Bank key ${bankKey} was not found in SAP BNKA for ${bankCountry}. Confirm the bank details with the vendor before requesting creation of a new bank master.`}</div></div>` : ''}
+      ${d.canSeeBank && !d.bankRevealed ? html`<div class="hint" style="margin-top:8px">Reveal bank details to run an exact SAP BNKA lookup. SAP simulation still validates the bank data without displaying it here.</div>` : ''}
+      <label class="check small"><input type="checkbox" id="fGr" ${grBasedIv ? raw('checked') : ''}> GR-based invoice verification</label><div class="hint">${!liveSap ? 'Synthetic mock setting; confirm against ECC before production use.' : purchasingDefaults?.grBasedIvUniform ? `Default read from all ${purchasingDefaults.totalVendors} SAP vendors for purchasing org ${f.purchasingOrg}.` : 'No universal SAP value was found; this option is left off for Finance to review.'}</div>
+      <label class="check small" style="margin-top:8px"><input type="checkbox" id="fAutoPo" ${automaticPurchaseOrder ? raw('checked') : ''}> Automatic purchase order</label><div class="hint">${!liveSap ? 'Synthetic mock setting; confirm against ECC before production use.' : purchasingDefaults?.automaticPoUniform ? `Default read from all ${purchasingDefaults.totalVendors} SAP vendors for purchasing org ${f.purchasingOrg}.` : 'No universal SAP value was found; this option is left off for Finance to review.'}</div>
       <label class="check small" style="margin-top:8px"><input type="checkbox" id="fCreateBank" ${f.createMissingBank ? raw('checked') : ''}> Create the bank in SAP if it doesn't exist yet</label>
-      <div class="row" style="margin-top:14px"><button class="btn btn-line" id="fSave">Save</button><button class="btn btn-primary" id="fSim">🧪 Simulate in SAP</button></div>
-      ${sim ? html`<div class="banner ${sim.ok ? 'ok' : 'bad'}" style="margin-top:14px"><span class="i">${sim.ok ? '✅' : '❌'}</span><div><b>${sim.ok ? 'Simulation passed' : 'Simulation failed'}</b> <span class="small muted">${fmtDateTime(sim.at)}</span><div>${sim.plain}</div>${r.status === 'PENDING_FINANCE' && !d.allowed.approve && sim.ok && d.allowed.approveBlocker ? '' : ''}<details class="small"><summary>SAP messages</summary><ul>${sim.messages.map(m => html`<li><b>${m.type}</b> ${m.text}</li>`)}</ul></details></div></div>` : ''}
+      <div class="row" style="margin-top:14px"><button class="btn btn-line" id="fSave">Save</button><button class="btn btn-primary" id="fSim" ${lookupError || !lookups || !purchasingOrgs.length ? raw('disabled') : ''}>🧪 Simulate in SAP</button></div>
+      ${sim ? html`<div class="banner ${sim.ok ? 'ok' : 'bad'}" style="margin-top:14px"><span class="i">${sim.ok ? '✅' : '❌'}</span><div><b>${sim.ok ? 'Simulation passed' : 'Simulation failed'}</b> <span class="small muted">${fmtDateTime(sim.at)}${sim.remoteStatus ? ` · SAP HTTP ${sim.remoteStatus}` : ''}</span><div>${sim.plain}</div>${sim.correlationId ? html`<div class="small muted">Reference: ${sim.correlationId}</div>` : ''}<details class="small" open=${sim.ok ? null : true}><summary>SAP field messages</summary><ul>${sim.messages.map(m => html`<li><b>${m.field || m.type}</b>${m.id ? html` · ${m.id}${m.number ? `/${m.number}` : ''}` : ''}: ${m.text || 'SAP supplied no message text. Use the reference above to check the ECC dump and application log.'}</li>`)}</ul></details></div></div>` : ''}
     </div>`
   }
 
   function wireFinance (id, reload) {
     if (!$('#fSim')) return
-    const body = () => { const [whtType, whtCode] = ($('#fWht').value || '|').split('|'); return { reconAccount: $('#fRecon').value, paymentMethods: $('#fPm').value, purchasingOrg: $('#fPorg').value, whtType: whtType || null, whtCode: whtCode || null, grBasedIv: $('#fGr').checked, createMissingBank: $('#fCreateBank').checked } }
+    const body = () => { const [whtType, whtCode] = ($('#fWht').value || '|').split('|'); return { reconAccount: $('#fRecon').value, paymentMethods: $('#fPm').value, purchasingOrg: $('#fPorg').value, whtType: whtType || null, whtCode: whtCode || null, grBasedIv: $('#fGr').checked, automaticPurchaseOrder: $('#fAutoPo').checked, createMissingBank: $('#fCreateBank').checked } }
     $('#fSave').onclick = async () => { try { await api(`/api/internal/requests/${id}/finance`, { method: 'POST', body: body() }); toast('Saved. Run the simulation again.', 'ok'); reload() } catch (e) { errMsg(e) } }
     $('#fSim').onclick = async () => {
       $('#fSim').disabled = true; $('#fSim').textContent = '⏳ Asking SAP…'
-      try { await api(`/api/internal/requests/${id}/finance`, { method: 'POST', body: body() }); const out = await api(`/api/internal/requests/${id}/simulate`, { method: 'POST', body: {} }); toast(out.ok ? 'SAP is happy ✅' : 'SAP found a problem', out.ok ? 'ok' : 'bad'); reload() } catch (e) { errMsg(e); $('#fSim').disabled = false }
+      try { await api(`/api/internal/requests/${id}/finance`, { method: 'POST', body: body() }); const out = await api(`/api/internal/requests/${id}/simulate`, { method: 'POST', body: {} }); toast(out.ok ? 'SAP checked the fields successfully ✅' : out.plain, out.ok ? 'ok' : 'bad'); reload() } catch (e) { errMsg(e); $('#fSim').disabled = false }
     }
   }
 
@@ -392,8 +416,19 @@
   async function inviteDialog () {
     let cfg
     try { cfg = await api('/api/internal/config') } catch (e) { return errMsg(e) }
+    let sapLookups
+    try { sapLookups = await api('/api/internal/sap-company-codes') } catch (e) {
+      return toast(`SAP company-code lookup failed; invitation was not opened. ${e.message}`, 'bad')
+    }
+    const configuredCodes = new Map(cfg.companyCodes.map(c => [c.code, c]))
+    const companyCodes = (sapLookups.companyCodes || []).map(live => {
+      const configured = configuredCodes.get(live.code)
+      return { ...configured, ...live, active: !!configured?.active, name: live.name || configured?.name || '' }
+    })
+    const selectableCodes = companyCodes.filter(c => c.active)
+    if (!selectableCodes.length) return toast('No SAP company codes are enabled for onboarding. Ask the master data admin to enable a verified code.', 'bad')
     const at = cfg.accountTypes, terms = cfg.paymentTerms
-    const st = { accountType: null, paymentTerms: (terms.find(t => t.isDefault) || terms[0]).code, country: 'IE', currency: 'EUR' }
+    const st = { accountType: null, paymentTerms: (terms.find(t => t.isDefault) || terms[0]).code, country: 'IE', currency: 'EUR', companyCode: selectableCodes[0].code }
     const m = modal(html`<div class="row between"><h2 style="margin:0">＋ Invite a vendor</h2><button class="btn btn-line btn-sm" data-close>✕</button></div>
       <p class="muted small">The vendor gets a secure link to fill in their own details. You'll review them when they're done.</p>
       <div class="form-grid">
@@ -402,6 +437,7 @@
         <div class="field"><label for="iEmail">Contact email</label><input id="iEmail" type="email" placeholder="name@company.com"></div>
         <div class="field"><label for="iCountry">Country</label><select id="iCountry">${cfg.countries.map(c => html`<option value="${c.code}" ${c.code === 'IE' ? raw('selected') : ''}>${c.name}</option>`)}</select></div>
         <div class="field"><label for="iCur">Trading currency</label><select id="iCur">${cfg.currencies.map(c => html`<option value="${c.code}" ${c.code === 'EUR' ? raw('selected') : ''}>${c.code} · ${c.name}</option>`)}</select></div>
+        <div class="field"><label for="iCompanyCode">Jones company code</label><select id="iCompanyCode">${companyCodes.map(c => html`<option value="${c.code}" ${!c.active ? raw('disabled') : ''} ${c.code === st.companyCode ? raw('selected') : ''}>${c.code} · ${c.name}${!c.active ? ' · not enabled for onboarding' : ''}</option>`)}</select><span class="hint">${sapLookups.source === 'SAP_ECC' ? 'Company codes and names are read live from SAP. Codes must be enabled in VOB before they can be selected.' : 'Demo uses mock company-code reference data; only configured demo codes are selectable.'}</span></div>
       </div>
       <div class="field"><label>What will they do for Jones?</label>
         <div class="choices" id="iTypes">${at.map(a => html`<button class="choice" type="button" data-at="${a.code}"><span class="t">${{ box: '📦', person: '🧑‍💻', people: '👷', crane: '🏗️' }[a.icon] || '•'} ${a.label}</span><span class="d">${a.question}</span><span class="d" style="font-weight:700">${a.code} · ${a.numberRange}</span></button>`)}</div>
@@ -422,7 +458,7 @@
       } catch (e) { errMsg(e) }
     }
     $('#iGo', m.el).onclick = async () => {
-      const body = { companyName: $('#iCo', m.el).value, vendorContactName: $('#iName', m.el).value, vendorEmail: $('#iEmail', m.el).value, country: $('#iCountry', m.el).value, currency: $('#iCur', m.el).value, accountType: st.accountType, paymentTerms: st.paymentTerms, businessReason: $('#iWhy', m.el).value }
+      const body = { companyName: $('#iCo', m.el).value, vendorContactName: $('#iName', m.el).value, vendorEmail: $('#iEmail', m.el).value, country: $('#iCountry', m.el).value, currency: $('#iCur', m.el).value, companyCode: $('#iCompanyCode', m.el).value, accountType: st.accountType, paymentTerms: st.paymentTerms, businessReason: $('#iWhy', m.el).value }
       $('#iGo', m.el).disabled = true
       try {
         const out = await api('/api/internal/requests', { method: 'POST', body })

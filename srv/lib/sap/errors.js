@@ -2,19 +2,21 @@
 
 /** SAP refused the data (HTTP 422). Not retried automatically: a person must fix something. */
 class SapBusinessError extends Error {
-  constructor (messages, message) {
+  constructor (messages, message, remoteStatus = 422) {
     super(message || messages?.find(m => m.type === 'E')?.text || 'SAP rejected the vendor data.')
     this.kind = 'BUSINESS'
     this.messages = messages || []
+    this.remoteStatus = remoteStatus
   }
 }
 
 /** SAP or the network was unavailable (HTTP 5xx, timeout). Retried with backoff. */
 class SapTransientError extends Error {
-  constructor (message, technical) {
+  constructor (message, technical, remoteStatus = 503) {
     super(message || 'SAP is not reachable right now.')
     this.kind = 'TRANSIENT'
     this.technical = technical
+    this.remoteStatus = remoteStatus
     this.messages = [{ type: 'E', id: 'HTTP', number: '503', text: technical || message || 'Service unavailable' }]
   }
 }
@@ -25,7 +27,7 @@ function plainEnglish (messages) {
   if (!errors.length) return 'SAP accepted the data.'
   const m = errors[0]
   const t = String(m.text || '')
-  if (/bank key|bank.*not exist|BNKA/i.test(t)) return 'SAP doesn\'t know this bank yet. Allow "Create missing bank in SAP" in the finance data, then retry, or ask the master data team to create the bank first.'
+  if (/bank key|bank.*not exist|BNKA/i.test(t)) return 'SAP does not have this bank key for the supplied country. Check the bank details with the vendor or master data team, then correct them and simulate again. Only create a bank in SAP after the key has been independently verified.'
   if (/unavailable|timeout|503|connect/i.test(t)) return 'SAP was not reachable. We tried several times. Please retry later; nothing was created.'
   if (/reconciliation|AKONT/i.test(t)) return 'The reconciliation account is not valid for this company code. Correct it in the finance data and retry.'
   if (/payment term|ZTERM/i.test(t)) return 'SAP doesn\'t recognise the payment terms key. Ask the admin to check the payment terms configuration.'

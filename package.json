@@ -139,6 +139,13 @@
         }
       }
     },
+    "[production]": {
+      "log": {
+        "levels": {
+          "remote": "silent"
+        }
+      }
+    },
     "server": {
       "index": false
     },
