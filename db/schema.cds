@@ -93,6 +93,9 @@ entity VendorRequests : cuid, managed {
   reconAccount           : String(10);
   paymentMethods         : String(10);
   financePaymentTerm     : String(4);
+  purchasingPaymentTerm  : String(4);
+  sortKey                : String(3);
+  checkDoubleInvoice     : Boolean;
   whtType                : String(2);
   whtCode                : String(2);
   purchasingOrg          : String(4);

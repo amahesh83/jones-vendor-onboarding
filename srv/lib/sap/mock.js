@@ -18,10 +18,10 @@ let vendors, byRequest, attachments
 function seedVendors () {
   return [
     { vendorNumber: '100001', accountGroup: 'YBIV', name: 'Existing Supplies Ltd', city: 'Dublin 2', postCode: 'D02 X285', country: 'IE', vatNumber: 'IE6388047V', iban: V.makeIban('IE', 'AIBK93115299887766') },
-    { vendorNumber: '100002', accountGroup: 'YBIV', name: 'Kilkenny Steel Fabrication Ltd', city: 'Kilkenny', postCode: 'R95 E2X3', country: 'IE', vatNumber: 'IE9876543W', iban: V.makeIban('IE', 'BOFI90001712345678') },
-    { vendorNumber: '600001', accountGroup: 'YBCS', name: 'Brennan Engineering Consultancy Ltd', city: 'Cork', postCode: 'T12 X70A', country: 'IE', vatNumber: 'IE3333333H', iban: V.makeIban('IE', 'AIBK93208611111111') },
+    { vendorNumber: '100002', accountGroup: 'YBIV', name: 'Kilkenny Steel Fabrication Ltd', city: 'Kilkenny', postCode: 'R95 E2X3', country: 'IE', vatNumber: 'IE9876543H', iban: V.makeIban('IE', 'BOFI90001712345678') },
+    { vendorNumber: '600001', accountGroup: 'YBCS', name: 'Brennan Engineering Consultancy Ltd', city: 'Cork', postCode: 'T12 X70A', country: 'IE', vatNumber: 'IE3333333M', iban: V.makeIban('IE', 'AIBK93208611111111') },
     { vendorNumber: '700001', accountGroup: 'YBSP', name: 'Northside Labour Services Ltd', city: 'Belfast', postCode: 'BT1 5GS', country: 'GB', vatNumber: 'GB123456789', iban: V.makeIban('GB', 'NWBK60161331926819') },
-    { vendorNumber: '800001', accountGroup: 'YBVE', name: 'Atlantic Mechanical Contractors Ltd', city: 'Galway', postCode: 'H91 TK33', country: 'IE', vatNumber: 'IE8222222K', iban: V.makeIban('IE', 'BOFI90120922222222') },
+    { vendorNumber: '800001', accountGroup: 'YBVE', name: 'Atlantic Mechanical Contractors Ltd', city: 'Galway', postCode: 'H91 TK33', country: 'IE', vatNumber: 'IE8222222C', iban: V.makeIban('IE', 'BOFI90120922222222') },
   ]
 }
 
@@ -47,7 +47,7 @@ async function lookups ({ country = 'IE', companyCode = 'IE01', bankKey = '' } =
     banks: bankKey ? [{ country, bankKey, name: 'Synthetic mock bank key', swift: '' }] : [],
     // These fixtures are intentionally synthetic and exist only for demo/test
     // workflows. Production defaults are read from the connected ECC system.
-    reconAccounts: { companyCode, totalVendors: 1, uniform: true, defaultAccount: '9999999999', accounts: [{ account: '9999999999', count: 1 }], paymentMethods: [{ value: 'T', description: 'Bank transfer', vendorCount: 0 }] },
+    reconAccounts: { companyCode, totalVendors: 1, uniform: true, defaultAccount: '9999999999', accounts: [{ account: '9999999999', count: 1 }], paymentMethods: [{ value: 'T', description: 'Bank transfer', vendorCount: 0 }], paymentTerms: [{ code: 'NT60', description: 'Net due in 60 days' }], sortKeys: [{ value: '001', vendorCount: 1 }], sortKeyUniform: true, sortKeyDefault: '001', duplicateInvoiceValues: [{ value: 'X', vendorCount: 1 }], duplicateInvoiceUniform: true, duplicateInvoiceDefault: true },
     purchasingDefaults: { purchasingOrg: '0002', totalVendors: 1, paymentTerms: [{ value: 'NT30', count: 1 }], currencies: [{ value: 'EUR', count: 1 }], grBasedIvUniform: true, grBasedIvDefault: true, automaticPoUniform: true, automaticPoDefault: true },
   }
 }

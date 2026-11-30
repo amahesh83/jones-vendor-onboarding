@@ -34,6 +34,7 @@ test('BIC, VAT, postcodes, UTR', () => {
   assert.ok(V.checkBic('AIBK'))
   assert.ok(V.bicCountryWarning('NWBKGB2L', 'IE29AIBK93115212345678'))
   assert.equal(V.checkVat('IE1234567T', 'IE'), undefined)
+  assert.match(V.checkVat('IE9999999T', 'IE'), /check character/)
   assert.equal(V.checkVat('GB123456789', 'GB'), undefined)
   assert.ok(V.checkVat('IE12', 'IE'))
   assert.equal(V.checkPostCode('D04 HN50', 'IE'), undefined)

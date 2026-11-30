@@ -584,14 +584,16 @@ function financeDefaults (r, cfg) {
   const mockSap = cds.env.requires?.vob?.sap === 'mock'
   const whtType = r.whtType ?? (at?.subcontractor ? (r.country === 'GB' ? 'CI' : at.whtType) : null)
   const configuredRecon = at?.reconAccount && !/^0+$/.test(at.reconAccount) ? at.reconAccount : ''
-  const configuredPaymentTerm = cfg.paymentTerms.find(t => t.sapKey === 'NT60')
   const savedPaymentMethods = (r.paymentMethods === 'NT60' || cfg.paymentTerms.some(t => t.sapKey && t.sapKey === r.paymentMethods)) ? '' : r.paymentMethods
   return {
     reconAccount: r.reconAccount && !/^0+$/.test(r.reconAccount) ? r.reconAccount : configuredRecon || (mockSap ? '9999999999' : ''),
     // Older screens persisted NT60 into paymentMethods. Move that legacy value
     // to the dedicated terms field so it is never sent as ZWELS.
     paymentMethods: savedPaymentMethods || (mockSap ? 'T' : ''),
-    financePaymentTerm: r.financePaymentTerm || configuredPaymentTerm?.sapKey || 'NT60',
+    financePaymentTerm: r.financePaymentTerm || (mockSap ? 'NT60' : ''),
+    purchasingPaymentTerm: r.purchasingPaymentTerm || (mockSap ? 'NT60' : ''),
+    sortKey: r.sortKey || '',
+    checkDoubleInvoice: r.checkDoubleInvoice == null ? null : r.checkDoubleInvoice === true,
     whtType: whtType || '',
     whtCode: r.whtCode || '',
     // A company-code configuration is authoritative. Older requests may
@@ -614,6 +616,11 @@ async function setFinanceData (actor, id, input) {
   const cfg = await config()
   const patch = {}
   const errors = {}
+  let liveFinanceLookups
+  const financeLookups = () => {
+    if (!liveFinanceLookups) liveFinanceLookups = sap().lookups({ country: r.country, companyCode: r.companyCode, purchasingOrg: r.purchasingOrg })
+    return liveFinanceLookups
+  }
   if (input.reconAccount !== undefined) { if (!/^\d{1,10}$/.test(String(input.reconAccount))) errors.reconAccount = 'Reconciliation accounts are up to 10 digits.'; else patch.reconAccount = String(input.reconAccount) }
   if (input.paymentMethods !== undefined) {
     const value = String(input.paymentMethods).toUpperCase()
@@ -622,7 +629,7 @@ async function setFinanceData (actor, id, input) {
     else if (!value) patch.paymentMethods = ''
     else {
       try {
-        const live = await sap().lookups({ country: r.country, companyCode: r.companyCode, purchasingOrg: r.purchasingOrg })
+        const live = await financeLookups()
         const methods = live.reconAccounts?.paymentMethods || []
         if (methods.some(method => String(method.value).toUpperCase() === value)) patch.paymentMethods = value
         else errors.paymentMethods = `Payment method ${value} is not configured for company code ${r.companyCode} in SAP.`
@@ -633,9 +640,42 @@ async function setFinanceData (actor, id, input) {
   }
   if (input.financePaymentTerm !== undefined) {
     const value = String(input.financePaymentTerm).toUpperCase()
-    if (!value) patch.financePaymentTerm = null
-    else if (value !== 'NT60' && !cfg.paymentTerms.some(t => t.sapKey === value)) errors.financePaymentTerm = 'Choose payment terms from the configured master list.'
-    else patch.financePaymentTerm = value
+    if (!value) errors.financePaymentTerm = 'Choose a payment term configured in SAP.'
+    else {
+      try {
+        const live = await financeLookups()
+        if ((live.reconAccounts?.paymentTerms || []).some(term => String(term.code).toUpperCase() === value)) patch.financePaymentTerm = value
+        else errors.financePaymentTerm = `Payment term ${value} is not present in SAP table T052.`
+      } catch {
+        errors.financePaymentTerm = 'Could not verify this payment term against SAP. Reload the request and try again.'
+      }
+    }
+  }
+  if (input.purchasingPaymentTerm !== undefined) {
+    const value = String(input.purchasingPaymentTerm).toUpperCase()
+    if (!value) errors.purchasingPaymentTerm = 'Choose a payment term configured in SAP.'
+    else {
+      try {
+        const live = await financeLookups()
+        if ((live.reconAccounts?.paymentTerms || []).some(term => String(term.code).toUpperCase() === value)) patch.purchasingPaymentTerm = value
+        else errors.purchasingPaymentTerm = `Payment term ${value} is not present in SAP table T052.`
+      } catch {
+        errors.purchasingPaymentTerm = 'Could not verify this payment term against SAP. Reload the request and try again.'
+      }
+    }
+  }
+  if (input.sortKey !== undefined) {
+    const value = String(input.sortKey).toUpperCase()
+    if (!value) errors.sortKey = 'Choose a company-code sort key from SAP.'
+    else {
+      try {
+        const live = await financeLookups()
+        if ((live.reconAccounts?.sortKeys || []).some(item => String(item.value).toUpperCase() === value)) patch.sortKey = value
+        else errors.sortKey = `Sort key ${value} is not found in company code ${r.companyCode} vendor records.`
+      } catch {
+        errors.sortKey = 'Could not verify this sort key against SAP. Reload the request and try again.'
+      }
+    }
   }
   if (input.purchasingOrg !== undefined) {
     const configured = cfg.companyCodes.find(c => c.code === r.companyCode)?.purchasingOrg
@@ -662,6 +702,7 @@ async function setFinanceData (actor, id, input) {
   }
   if (input.grBasedIv !== undefined) patch.grBasedIv = !!input.grBasedIv
   if (input.automaticPurchaseOrder !== undefined) patch.automaticPurchaseOrder = !!input.automaticPurchaseOrder
+  if (input.checkDoubleInvoice !== undefined) patch.checkDoubleInvoice = !!input.checkDoubleInvoice
   if (input.createMissingBank !== undefined) patch.createMissingBank = !!input.createMissingBank
   if (Object.keys(errors).length) {
     // Log which fields failed, never the submitted finance/bank values.
@@ -680,6 +721,7 @@ async function payloadFor (r, cfg, testRun) {
   return buildVendorPayload({ ...r, ...f, approvals: decisions.filter(d => d.round === r.round && d.decision === 'APPROVED') }, {
     accountType: byCode(cfg.accountTypes, r.accountType), paymentTerm: byCode(cfg.paymentTerms, r.paymentTerms),
     financePaymentTerm: f.financePaymentTerm,
+    purchasingPaymentTerm: f.purchasingPaymentTerm,
     companyCode: cfg.companyCodes.find(c => c.code === r.companyCode),
   }, { testRun })
 }

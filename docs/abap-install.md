@@ -9,7 +9,7 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
 | Object | Purpose |
 |---|---|
 | `ZCL_VOB_REST_HANDLER` | ICF handler for `/sap/zvob/v1/`, including read-only lookup endpoints for companies, purchasing orgs, banks, reconciliation account usage, and purchasing defaults |
-| `ZCL_VOB_VENDOR_SERVICE` | Read-only lookup of T001/T024E/BNKA, company-code payment methods from T042E/T042Z, and aggregate LFB1/LFM1 field values; maps JSON to `VMDS_EI_MAIN`, calls `VMD_EI_API=>MAINTAIN_BAPI` (test run or real), commits only when there are no errors |
+| `ZCL_VOB_VENDOR_SERVICE` | Read-only lookup of T001/T024E/BNKA, T042E/T042Z company-code payment methods, T052/T052U payment terms, and LFB1/LFM1 values; maps JSON to `VMDS_EI_MAIN`, calls `VMD_EI_API=>MAINTAIN_BAPI` (test run or real), commits only when there are no errors |
 | `ZCL_VOB_DUPLICATE_CHECK` / `ZIF_VOB_DUPLICATE_STORE` | Normalises the flat duplicate query and delegates persistence to an injectable interface; ABAP Unit uses a local store double |
 | `ZCL_VOB_DUPLICATE_STORE` | LFA1 VAT/name-postcode and TIBAN/LFBK IBAN matches, merged per vendor |
 | Table `ZVOB_REQLOG` | Included DDIC descriptor: `MANDT`, `REQUEST_ID` CHAR20 (key), `LIFNR`, `STATUS` CHAR10, `CREATED_BY`, `CREATED_ON`, `CREATED_AT`. Persisted with vendor creation in the same commit |
@@ -24,6 +24,8 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
    - confirm `T001` and exact `BNKA` lookup fields `BANKS`, `BANKL`, `BANKA`, `SWIFT` against SE16N; returned bank data must never include bank accounts or enumerate all banks
    - compare LFB1 `AKONT` and `ZTERM` aggregates against complete ECC table queries; only a sole nonblank value covering every LFB1 row is suggested as a default
    - verify payment-method choices against T042E (`ZBUKR` company code, `ZLSCH` method) joined to T042Z (`LAND1`, `ZLSCH`, `TEXT1`); do not use LFB1 `ZWELS` usage aggregates as the allowed-method list
+   - verify T052/T052U `ZTERM`, `ZTAGG`, `SPRAS`, and `TEXT1` join and returned labels; payment terms shown in Finance must come from this live lookup
+   - verify LFB1 `ZUAWA` (sort key) and `REPRF` (check double invoice), their `VMDS_EI_*` payload component names/types, and company-code aggregates; use a default only when every LFB1 row has the same value
    - verify LFM1 `ZTERM`, `WAERS`, `WEBRE`, and `KZAUT` names/values; compare full purchasing-org `0002` aggregates with SE16N
    - `VMD_EI_API=>MAINTAIN_BAPI` parameter names and `VMDS_EI_*` structure/field names (bank IBAN field, purchasing `WEBRE`, withholding tax structure)
    - `BAPI_BANK_CREATE` parameter for update/test mode
@@ -42,7 +44,7 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
 ## Test sequence in DEV
 
 1. Admin page → **Test SAP connection** (calls `/ping`).
-2. Verify the GET lookup endpoints through BTP; compare company codes, purchasing orgs, exact country/key BNKA results, T042E/T042Z payment methods for the selected company code, and LFB1/LFM1 aggregates with SE16N. Keep codes disabled in VOB until configured.
+2. Verify the GET lookup endpoints through BTP; compare company codes, purchasing orgs, exact country/key BNKA results, T042E/T042Z payment methods for the selected company code, T052/T052U payment terms, and LFB1/LFM1 aggregates (including `ZUAWA` and `REPRF`) with SE16N.
 3. Simulate one vendor per account group (YBIV, YBCS, YBSP, YBVE) from the Finance step.
 4. Create one test vendor per account group; check in XK03 (address, bank, selected company code, purchasing org, payment terms).
 5. Retry the same request: must return `ALREADY_CREATED`, no second vendor.

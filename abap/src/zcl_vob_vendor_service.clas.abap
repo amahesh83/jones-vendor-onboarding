@@ -65,6 +65,11 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
              vendor_count TYPE i,
            END OF ty_value_count,
            tt_value_counts TYPE STANDARD TABLE OF ty_value_count WITH DEFAULT KEY,
+           BEGIN OF ty_payment_term,
+             code TYPE dzterm,
+             description TYPE string,
+           END OF ty_payment_term,
+           tt_payment_terms TYPE STANDARD TABLE OF ty_payment_term WITH DEFAULT KEY,
            BEGIN OF ty_recon_lookup,
              company_code TYPE bukrs,
              total_vendors TYPE i,
@@ -74,6 +79,13 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
              payment_methods TYPE tt_value_counts,
              company_payment_terms TYPE tt_value_counts,
              company_payment_terms_default TYPE dzterm,
+             payment_terms TYPE tt_payment_terms,
+             sort_keys TYPE tt_value_counts,
+             sort_key_uniform TYPE abap_bool,
+             sort_key_default TYPE dzuawa,
+             duplicate_invoice_values TYPE tt_value_counts,
+             duplicate_invoice_uniform TYPE abap_bool,
+             duplicate_invoice_default TYPE abap_bool,
            END OF ty_recon_lookup,
            BEGIN OF ty_purchasing_lookup,
              purchasing_org TYPE ekorg,
@@ -123,6 +135,7 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
              END OF bank,
              BEGIN OF company_data,
                company_code TYPE bukrs, recon_account TYPE akont, payment_terms TYPE dzterm, payment_methods TYPE dzwels,
+               sort_key TYPE dzuawa, check_double_invoice TYPE abap_bool,
              END OF company_data,
              BEGIN OF purchasing,
                purchasing_org TYPE ekorg, currency TYPE waers, payment_terms TYPE dzterm,
@@ -174,7 +187,8 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD recon_accounts.
-    " VERIFY IN DEV: T042E-ZBUKR/ZLSCH, T042Z-LAND1/ZLSCH/TEXT1, and LFB1-ZTERM.
+    " VERIFY IN DEV: T042E-ZBUKR/ZLSCH, T042Z-LAND1/ZLSCH/TEXT1, T052/T052U join,
+    " and LFB1-ZUAWA/REPRF/ZTERM fields and data-element types.
     " T042E limits the list to payment methods enabled for this company code;
     " LFB1-ZWELS is vendor usage data and is not the allowed-methods lookup.
     rs_lookup-company_code = iv_company_code.
@@ -198,6 +212,14 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
         ORDER BY e~zlsch
         INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-payment_methods.
     ENDIF.
+    SELECT DISTINCT t052~zterm AS code, t052u~text1 AS description
+      FROM t052
+      INNER JOIN t052u
+        ON t052u~zterm = t052~zterm AND t052u~ztagg = t052~ztagg
+      WHERE t052u~spras = @sy-langu
+      ORDER BY t052~zterm, t052u~text1
+      INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-payment_terms.
+    DELETE ADJACENT DUPLICATES FROM rs_lookup-payment_terms COMPARING code.
     SELECT zterm AS value, COUNT( * ) AS vendor_count
       FROM lfb1
       WHERE bukrs = @iv_company_code AND zterm <> @space
@@ -205,6 +227,24 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
       INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-company_payment_terms.
     IF lines( rs_lookup-company_payment_terms ) = 1 AND rs_lookup-company_payment_terms[ 1 ]-vendor_count = rs_lookup-total_vendors.
       rs_lookup-company_payment_terms_default = CONV dzterm( rs_lookup-company_payment_terms[ 1 ]-value ).
+    ENDIF.
+    SELECT zuawa AS value, COUNT( * ) AS vendor_count
+      FROM lfb1
+      WHERE bukrs = @iv_company_code AND zuawa <> @space
+      GROUP BY zuawa
+      INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-sort_keys.
+    IF lines( rs_lookup-sort_keys ) = 1 AND rs_lookup-sort_keys[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-sort_key_uniform = abap_true.
+      rs_lookup-sort_key_default = CONV dzuawa( rs_lookup-sort_keys[ 1 ]-value ).
+    ENDIF.
+    SELECT reprf AS value, COUNT( * ) AS vendor_count
+      FROM lfb1
+      WHERE bukrs = @iv_company_code
+      GROUP BY reprf
+      INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-duplicate_invoice_values.
+    IF lines( rs_lookup-duplicate_invoice_values ) = 1 AND rs_lookup-duplicate_invoice_values[ 1 ]-vendor_count = rs_lookup-total_vendors.
+      rs_lookup-duplicate_invoice_uniform = abap_true.
+      rs_lookup-duplicate_invoice_default = COND #( WHEN rs_lookup-duplicate_invoice_values[ 1 ]-value = 'X' THEN abap_true ELSE abap_false ).
     ENDIF.
   ENDMETHOD.
 
@@ -388,8 +428,11 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     APPEND VALUE #( task = 'I'
                     data_key = VALUE #( bukrs = is_p-company_code )
                     data = VALUE #( akont = is_p-company_data-recon_account zterm = is_p-company_data-payment_terms
-                                    zwels = is_p-company_data-payment_methods zsabe = is_p-contacts-accounts_clerk intad = is_p-contacts-accounts_email )
-                    datax = VALUE #( akont = abap_true zterm = abap_true zwels = abap_true zsabe = abap_true intad = abap_true ) )
+                                    zwels = is_p-company_data-payment_methods zuawa = is_p-company_data-sort_key
+                                    reprf = is_p-company_data-check_double_invoice
+                                    zsabe = is_p-contacts-accounts_clerk intad = is_p-contacts-accounts_email )
+                    datax = VALUE #( akont = abap_true zterm = abap_true zwels = abap_true zuawa = abap_true
+                                     reprf = abap_true zsabe = abap_true intad = abap_true ) )
       TO ls_vendor-company_data-company.
 
     " Purchasing data

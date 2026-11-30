@@ -116,6 +116,15 @@
     const re = VAT_PATTERNS[key]
     if (re) {
       if (!re.test(s)) return `That doesn't look like a ${key} VAT number. Example: ${VAT_EXAMPLES[key] || key + '…'}.`
+      // Revenue's modulus-23 check character catches plausible-looking but
+      // invented Irish numbers before they reach SAP CVI. Keep legacy and
+      // two-letter Irish formats at format-only validation until verified.
+      if (key === 'IE' && /^IE\d{7}[A-W]$/.test(s)) {
+        const digits = s.slice(2, 9)
+        const sum = [...digits].reduce((total, digit, index) => total + Number(digit) * (8 - index), 0)
+        const checkLetters = 'WABCDEFGHIJKLMNOPQRSTUV'
+        if (checkLetters[sum % 23] !== s[9]) return 'The Irish VAT number check character does not match the digits. Please verify it with the vendor.'
+      }
       return undefined
     }
     if (!/^[A-Z0-9]{4,20}$/.test(s)) return 'Please use letters and numbers only (4 to 20 characters).'

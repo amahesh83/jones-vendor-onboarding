@@ -54,14 +54,16 @@ function buildVendorPayload (r, cfg = {}, { testRun = false } = {}) {
     companyData: {
       companyCode: r.companyCode,
       reconAccount: r.reconAccount || cfg.accountType?.reconAccount || '',
-      paymentTerms: cfg.financePaymentTerm || cfg.paymentTerm?.sapKey || '',
+      paymentTerms: cfg.financePaymentTerm || '',
       paymentMethods: r.paymentMethods || '',
+      sortKey: r.sortKey || '',
+      checkDoubleInvoice: !!r.checkDoubleInvoice,
     },
     withholdingTax: wht,
     purchasing: {
       purchasingOrg: r.purchasingOrg || cfg.companyCode?.purchasingOrg || '',
       currency: r.currency,
-      paymentTerms: cfg.paymentTerm?.sapKey || '',
+      paymentTerms: cfg.purchasingPaymentTerm || '',
       grBasedInvoiceVerification: !!r.grBasedIv,
       automaticPurchaseOrder: !!r.automaticPurchaseOrder,
       salesPerson: r.salesContactName || '',
