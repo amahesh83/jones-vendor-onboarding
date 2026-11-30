@@ -63,7 +63,7 @@ const VENDORS = {
     bank: { ...ieBank('ULSB', '985010', '13572468', 'ULSBIE2D', 'Ulster Bank'), accountHolder: 'SAPFAIL-BANK Demo Interiors Ltd', bankContactName: 'Aoife Murphy', bankContactPhone: '+353 21 555 0166' } },
   lee: { company: { country: 'IE', companyName: 'Lee Valley Fasteners Ltd', street: '14 Western Road', city: 'Cork', postCode: 'T12 K8AF' },
     contacts: { accountsContactName: 'Liam Kelly', accountsEmail: 'ap@leevalley-fasteners.test' },
-    tax: { vatNumber: 'IE2233445N' },
+    tax: { vatNumber: 'IE2233445I' },
     bank: { ...ieBank('BOFI', '901234', '33445566', 'BOFIIE2D', 'Bank of Ireland'), accountHolder: 'Lee Valley Fasteners Ltd', bankContactName: 'Liam Kelly', bankContactPhone: '+353 21 555 0123' } },
   suir: { company: { country: 'IE', companyName: 'Suir Valley Joinery Ltd', street: 'Ballybricken', city: 'Waterford', postCode: 'X91 D2PE' },
     contacts: { accountsContactName: 'Gráinne Power', accountsEmail: 'accounts@suir-joinery.test' },

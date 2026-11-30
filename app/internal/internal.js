@@ -197,12 +197,12 @@
     const kv = (label, v, key) => v || v === 0 ? html`<dt>${label}</dt><dd class="${key && changed.has(key) ? 'changed' : ''}">${v}${key && changed.has(key) ? html` <span class="small" title="Changed since the last review">✏️</span>` : ''}</dd>` : ''
     const section = s => V.fieldsFor(s, ctx).filter(f => f.type !== 'checkbox').map(f => kv(V.labelOf(f, ctx), f.key === 'country' ? r.countryName : f.key === 'iban' && d.bankRevealed ? V.formatIban(data.iban) : data[f.key], f.key))
     const vatHelp = data.country === 'IE'
-      ? 'Irish VAT: start with IE, use a recognised Irish format such as IE1234567T, and enter without spaces. The check letter must match the digits.'
+      ? 'Irish VAT: start with IE and enter a recognised format without spaces. Spaces are removed automatically. SAP checks the saved number during simulation.'
       : 'Enter the VAT number with its country prefix and without spaces. The format is checked for the vendor’s country.'
     const taxSection = data.notVatRegistered
       ? kv('VAT', 'Not VAT registered')
       : V.fieldsFor('tax', ctx).filter(f => f.type !== 'checkbox').map(f => f.key === 'vatNumber' && a.vendorTaxEdit
-          ? html`<dt>VAT number</dt><dd><div class="field"><input id="approverVat" value="${data.vatNumber || ''}" maxlength="20" autocapitalize="characters" spellcheck="false" aria-label="Corrected VAT number" aria-describedby="approverVatHelp approverVatError"><span class="hint" id="approverVatHelp">${vatHelp}</span><span class="err" id="approverVatError" role="alert" hidden></span><button class="btn btn-sm btn-primary" id="saveVendorTax" type="button" style="margin-top:8px">Save VAT correction</button></div></dd>`
+          ? html`<dt>VAT number</dt><dd><div class="field"><input id="approverVat" value="${data.vatNumber || ''}" maxlength="20" autocapitalize="characters" spellcheck="false" aria-label="Corrected VAT number" aria-describedby="approverVatHelp approverVatError"><span class="hint" id="approverVatHelp">${vatHelp}</span><span class="err" id="approverVatError" role="alert" hidden></span><label id="approverVatOverrideRow" class="hint" hidden><input type="checkbox" id="approverVatOverride"> I verified this exact number against an authorised SAP or Revenue record. Let SAP DEV make the final check.</label><button class="btn btn-sm btn-primary" id="saveVendorTax" type="button" style="margin-top:8px">Save VAT correction</button></div></dd>`
           : kv(V.labelOf(f, ctx), data[f.key], f.key))
     const dup = d.duplicates
     const sapMatches = dup?.sap?.matches || [], openMatches = dup?.open || []
@@ -277,7 +277,7 @@
             </div>
             ${d.bankChecks.length ? html`<div class="card"><div class="section-title"><span class="icon-bubble">📞</span><h3 style="margin:0">Bank call-backs</h3></div>${d.bankChecks.map(b => html`<div class="small" style="margin-bottom:10px">${chip(b.outcome === 'CONFIRMED' ? 'success' : 'error', b.outcome === 'CONFIRMED' ? 'Confirmed' : 'Not confirmed')} <b>${b.userName}</b>${d.bankRevealed ? html` called ${b.numberCalled} (${b.numberSource.replace(/_/g, ' ').toLowerCase()}) and spoke to ${b.personSpokenTo}${b.notes ? html`<div class="muted">${b.notes}</div>` : ''}` : ' · callback evidence is restricted to bank-authorised roles'}, ${fmtDateTime(b.calledAt)}${b.round !== r.round ? ' · earlier round' : ''}</div>`)}</div>` : ''}
             <div class="card"><div class="section-title">${bubble('history')}<h3 style="margin:0">Timeline</h3></div>
-              <ul class="timeline">${d.events.map(e => html`<li><span class="dot ${/CREATED|APPROVED|CONFIRM/.test(e.event) ? 'ok' : /ERROR|REJECT|BLOCK|LOCK/.test(e.event) ? 'bad' : /SENT_BACK|EXPIRED|REMINDER|ESCALAT/.test(e.event) ? 'warn' : e.actorType === 'VENDOR' ? 'vendor' : ''}"></span><div class="small"><b>${EVENT_ICON[e.event] || '•'} ${e.actorName}</b> <span class="muted">${fmtDateTime(e.at)}</span></div><div class="small">${e.message}</div>${e.details?.changes?.map(change => html`<div class="small muted">${change.field === 'vatNumber' ? 'VAT number' : change.field}: ${change.from || '(blank)'} → ${change.to || '(blank)'}</div>`)}</li>`)}</ul>
+              <ul class="timeline">${d.events.map(e => html`<li><span class="dot ${/CREATED|APPROVED|CONFIRM/.test(e.event) ? 'ok' : /ERROR|REJECT|BLOCK|LOCK/.test(e.event) ? 'bad' : /SENT_BACK|EXPIRED|REMINDER|ESCALAT/.test(e.event) ? 'warn' : e.actorType === 'VENDOR' ? 'vendor' : ''}"></span><div class="small"><b>${EVENT_ICON[e.event] || '•'} ${e.actorName}</b> <span class="muted">${fmtDateTime(e.at)}</span></div><div class="small">${e.message}</div>${e.details?.changes?.map(change => html`<div class="small muted">${change.field === 'vatNumber' ? 'VAT number' : change.field}: ${change.from || '(blank)'} → ${change.to || '(blank)'}</div>`)}${e.details?.checksumOverride ? html`<div class="small muted">Irish VAT check warning overridden after approver verification; SAP DEV was asked to make the final check.</div>` : ''}</li>`)}</ul>
             </div>
           </div>
         </div>
@@ -298,11 +298,18 @@
       const errorBox = $('#approverVatError')
       const showError = message => { errorBox.textContent = `⚠️ ${message}`; errorBox.hidden = false; input.focus() }
       const value = V.normalizeVat(input.value)
+      const formatError = V.checkVatFormat(value, data.country)
+      if (formatError) { showError(formatError); return }
       const validationError = V.checkVat(value, data.country)
-      if (validationError) { showError(validationError); return }
+      const allowChecksumOverride = Boolean(validationError && data.country === 'IE' && $('#approverVatOverride')?.checked)
+      if (validationError && !allowChecksumOverride) {
+        showError(`${validationError} If this exact value was confirmed in SAP or Revenue, tick the verification box to continue and let SAP DEV make the final check.`)
+        if (data.country === 'IE') $('#approverVatOverrideRow').hidden = false
+        return
+      }
       if (value === V.normalizeVat(data.vatNumber || '')) { toast('VAT number is unchanged.', 'ok'); return }
       try {
-        await api(`/api/internal/requests/${id}/vendor-tax`, { method: 'POST', body: { vatNumber: value } })
+        await api(`/api/internal/requests/${id}/vendor-tax`, { method: 'POST', body: { vatNumber: value, allowChecksumOverride } })
         toast('VAT updated. Run the SAP simulation again.', 'ok')
         reload()
       } catch (e) {
@@ -311,7 +318,10 @@
         else errMsg(e)
       }
     }
-    if ($('#approverVat')) $('#approverVat').oninput = () => { $('#approverVatError').textContent = ''; $('#approverVatError').hidden = true }
+    if ($('#approverVat')) $('#approverVat').oninput = () => {
+      $('#approverVatError').textContent = ''; $('#approverVatError').hidden = true
+      $('#approverVatOverride').checked = false; $('#approverVatOverrideRow').hidden = true
+    }
     if ($('#reveal')) $('#reveal').onclick = () => reload({ reveal: true })
     if ($('#resend')) $('#resend').onclick = async () => { const out = await post('resend-invite', {}, 'New link sent ✉️'); if (out.devLink) devLinkModal(out.devLink); reload() }
     if ($('#chEmail')) $('#chEmail').onclick = () => promptModal('✉️ Change vendor email', 'New email address', 'email', async v => { await post('change-email', { email: v }, 'Email changed and new link sent'); reload() })

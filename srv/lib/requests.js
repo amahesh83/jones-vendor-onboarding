@@ -463,8 +463,13 @@ async function updateVendorTax (actor, id, input) {
 
   if (!input || input.vatNumber === undefined) fail(422, 'INVALID', 'Enter the corrected VAT number.', { errors: { vatNumber: 'Enter the corrected VAT number.' } })
   const value = V.normalizeVat(input.vatNumber)
+  const formatError = V.checkVatFormat(value, r.country)
   const error = V.checkVat(value, r.country)
-  if (error) fail(422, 'INVALID', 'Please correct the VAT number.', { errors: { vatNumber: error } })
+  const allowChecksumOverride = input.allowChecksumOverride === true && r.country === 'IE' && !formatError
+  if (formatError || (error && !allowChecksumOverride)) {
+    const message = formatError || error
+    fail(422, 'INVALID', 'Please correct the VAT number.', { errors: { vatNumber: message } })
+  }
   if (value === V.normalizeVat(r.vatNumber || '')) return { changed: false }
 
   await UPDATE(E.R).set({ vatNumber: value, sapSimulatedOk: false }).where({ ID: id })
@@ -473,6 +478,7 @@ async function updateVendorTax (actor, id, input) {
   await UPDATE(E.R).set({ duplicatesJson: JSON.stringify(result), duplicateBlocking: blocking }).where({ ID: id })
   await U.audit(id, actor, 'TAX_DATA_CHANGED', 'Approver corrected vendor tax data', {
     changes: [{ field: 'vatNumber', from: r.vatNumber || '', to: value }],
+    checksumOverride: allowChecksumOverride,
   })
   return { changed: true }
 }
