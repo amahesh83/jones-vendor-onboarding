@@ -584,9 +584,14 @@ function financeDefaults (r, cfg) {
   const mockSap = cds.env.requires?.vob?.sap === 'mock'
   const whtType = r.whtType ?? (at?.subcontractor ? (r.country === 'GB' ? 'CI' : at.whtType) : null)
   const configuredRecon = at?.reconAccount && !/^0+$/.test(at.reconAccount) ? at.reconAccount : ''
+  const configuredPaymentTerm = cfg.paymentTerms.find(t => t.sapKey === 'NT60')
+  const savedPaymentMethods = (r.paymentMethods === 'NT60' || cfg.paymentTerms.some(t => t.sapKey && t.sapKey === r.paymentMethods)) ? '' : r.paymentMethods
   return {
     reconAccount: r.reconAccount && !/^0+$/.test(r.reconAccount) ? r.reconAccount : configuredRecon || (mockSap ? '9999999999' : ''),
-    paymentMethods: r.paymentMethods || (mockSap ? 'T' : ''),
+    // Older screens persisted NT60 into paymentMethods. Move that legacy value
+    // to the dedicated terms field so it is never sent as ZWELS.
+    paymentMethods: savedPaymentMethods || (mockSap ? 'T' : ''),
+    financePaymentTerm: r.financePaymentTerm || configuredPaymentTerm?.sapKey || 'NT60',
     whtType: whtType || '',
     whtCode: r.whtCode || '',
     // A company-code configuration is authoritative. Older requests may
@@ -610,7 +615,18 @@ async function setFinanceData (actor, id, input) {
   const patch = {}
   const errors = {}
   if (input.reconAccount !== undefined) { if (!/^\d{1,10}$/.test(String(input.reconAccount))) errors.reconAccount = 'Reconciliation accounts are up to 10 digits.'; else patch.reconAccount = String(input.reconAccount) }
-  if (input.paymentMethods !== undefined) { if (!/^[A-Z0-9]{0,10}$/i.test(String(input.paymentMethods))) errors.paymentMethods = 'Use payment method letters only, for example T.'; else patch.paymentMethods = String(input.paymentMethods).toUpperCase() }
+  if (input.paymentMethods !== undefined) {
+    const value = String(input.paymentMethods).toUpperCase()
+    if (!/^[A-Z0-9]{0,10}$/i.test(value)) errors.paymentMethods = 'Use payment method letters only, for example T.'
+    else if (value === 'NT60' || cfg.paymentTerms.some(t => t.sapKey && t.sapKey === value)) errors.paymentMethods = 'This is a payment terms key, not a payment method. Choose the separate payment terms field.'
+    else patch.paymentMethods = value
+  }
+  if (input.financePaymentTerm !== undefined) {
+    const value = String(input.financePaymentTerm).toUpperCase()
+    if (!value) patch.financePaymentTerm = null
+    else if (value !== 'NT60' && !cfg.paymentTerms.some(t => t.sapKey === value)) errors.financePaymentTerm = 'Choose payment terms from the configured master list.'
+    else patch.financePaymentTerm = value
+  }
   if (input.purchasingOrg !== undefined) {
     const configured = cfg.companyCodes.find(c => c.code === r.companyCode)?.purchasingOrg
     const value = String(input.purchasingOrg).toUpperCase()
@@ -626,7 +642,11 @@ async function setFinanceData (actor, id, input) {
   if (input.grBasedIv !== undefined) patch.grBasedIv = !!input.grBasedIv
   if (input.automaticPurchaseOrder !== undefined) patch.automaticPurchaseOrder = !!input.automaticPurchaseOrder
   if (input.createMissingBank !== undefined) patch.createMissingBank = !!input.createMissingBank
-  if (Object.keys(errors).length) fail(422, 'INVALID', 'Please check the finance data.', { errors })
+  if (Object.keys(errors).length) {
+    // Log which fields failed, never the submitted finance/bank values.
+    LOG.warn('FINANCE_DATA_REJECTED', JSON.stringify({ requestId: id, fields: Object.keys(errors), errors }))
+    fail(422, 'INVALID', 'Please check the finance data.', { errors })
+  }
   patch.sapSimulatedOk = false
   await UPDATE(E.R).set(patch).where({ ID: id })
   await U.audit(id, actor, 'FINANCE_DATA', `Finance data updated (${Object.keys(patch).filter(k => k !== 'sapSimulatedOk').join(', ')})`)
@@ -638,6 +658,7 @@ async function payloadFor (r, cfg, testRun) {
   const decisions = await decisionsOf(r.ID)
   return buildVendorPayload({ ...r, ...f, approvals: decisions.filter(d => d.round === r.round && d.decision === 'APPROVED') }, {
     accountType: byCode(cfg.accountTypes, r.accountType), paymentTerm: byCode(cfg.paymentTerms, r.paymentTerms),
+    financePaymentTerm: f.financePaymentTerm,
     companyCode: cfg.companyCodes.find(c => c.code === r.companyCode),
   }, { testRun })
 }
@@ -1047,7 +1068,7 @@ async function detail (actor, id, { revealBank = false } = {}) {
     },
     options: {
       accountTypes: cfg.accountTypes.map(a => ({ code: a.code, label: a.label })),
-      paymentTerms: cfg.paymentTerms.map(p => ({ code: p.code, label: p.label, requiresProcurement: !!p.requiresProcurement })),
+      paymentTerms: cfg.paymentTerms.map(p => ({ code: p.code, label: p.label, sapKey: p.sapKey, requiresProcurement: !!p.requiresProcurement, isDefault: !!p.isDefault })),
       currencies: cfg.currencies.map(c => ({ code: c.code, name: c.name })),
       whtCodes: cfg.whtCodes.filter(w => w.companyCode === r.companyCode),
       numberSources: NUMBER_SOURCES,

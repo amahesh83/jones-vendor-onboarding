@@ -49,3 +49,22 @@ test('SAP error entries with only type E get useful fallback text', () => {
   })
   assert.equal(error.messages[0].text, 'Vendor account group is not valid')
 })
+
+test('nested proxy payloads retain SAP field messages even when the proxy status is 502', () => {
+  const error = sapErrorFromRemote({
+    statusCode: 502,
+    response: {
+      status: 500,
+      data: {
+        error: {
+          status: 422,
+          body: JSON.stringify({ plain: 'Payment term NT60 is not configured for company code IE01', messages: [{ type: 'E', id: 'F2', number: '061', message: 'Payment term NT60 is not configured for company code IE01' }] }),
+        },
+      },
+    },
+  })
+  assert.equal(error.kind, 'BUSINESS')
+  assert.equal(error.remoteStatus, 422)
+  assert.equal(error.messages[0].text, 'Payment term NT60 is not configured for company code IE01')
+  assert.equal(error.messages[0].field, 'companyData.paymentTerms')
+})

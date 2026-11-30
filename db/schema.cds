@@ -92,6 +92,7 @@ entity VendorRequests : cuid, managed {
   // finance data (Financial Controller)
   reconAccount           : String(10);
   paymentMethods         : String(10);
+  financePaymentTerm     : String(4);
   whtType                : String(2);
   whtCode                : String(2);
   purchasingOrg          : String(4);

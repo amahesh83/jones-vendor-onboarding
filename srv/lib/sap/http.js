@@ -14,12 +14,33 @@ async function service () {
 }
 
 function normalizeRemoteError (e) {
-  const remote = e.reason?.response || e.response || e.innererror?.response || e.cause?.response
-  const status = Number(remote?.statusCode || remote?.status || e.statusCode || e.status) || 0
-  let body = remote?.body ?? remote?.data ?? e.reason?.response?.body ?? e.reason?.response?.data ?? e.response?.body ?? e.response?.data ?? e.innererror?.response?.body ?? e.innererror?.response?.data
-  if (Buffer.isBuffer(body)) body = body.toString('utf8')
-  if (typeof body === 'string') {
-    try { body = JSON.parse(body) } catch { body = null }
+  const parse = value => {
+    if (Buffer.isBuffer(value)) value = value.toString('utf8')
+    if (typeof value === 'string') {
+      try { return JSON.parse(value) } catch { return { plain: value } }
+    }
+    return value
+  }
+  const queue = [{ value: e, depth: 0 }]
+  const seen = new Set()
+  let status = 0, body = null
+  while (queue.length) {
+    const { value, depth } = queue.shift()
+    if (!value || typeof value !== 'object' || seen.has(value) || depth > 5) continue
+    seen.add(value)
+    const candidateStatus = Number(value.statusCode || value.status || value.response?.statusCode || value.response?.status) || 0
+    // Prefer the inner SAP 4xx over the outer destination/proxy 5xx.
+    if (candidateStatus && (!status || (candidateStatus >= 400 && candidateStatus < 500))) status = candidateStatus
+    for (const key of ['body', 'data', 'responseBody', 'responseData']) {
+      const candidate = parse(value[key])
+      if (candidate && typeof candidate === 'object') {
+        if (!body || candidate.hasErrors || Array.isArray(candidate.messages) || candidate.plain || candidate.message) body = candidate
+        queue.push({ value: candidate, depth: depth + 1 })
+      }
+    }
+    for (const key of ['response', 'reason', 'cause', 'innererror', 'error']) {
+      if (value[key] && typeof value[key] === 'object') queue.push({ value: value[key], depth: depth + 1 })
+    }
   }
   return { status, body }
 }
@@ -41,9 +62,13 @@ function inferField (message) {
 
 function sapErrorFromRemote (e) {
   const { status, body } = normalizeRemoteError(e)
-  if (status === 422 || body?.hasErrors === true) {
-    const fallbackText = body?.message || 'SAP returned an error without message text. Check the ECC dump and application log using the correlation reference.'
-    const messages = (body?.messages || [{ type: 'E', id: 'HTTP', number: String(status || 422), text: fallbackText }]).map(m => ({ ...m, text: m.text || m.message || fallbackText, field: inferField(m) }))
+  if (status === 422 || body?.hasErrors === true || Array.isArray(body?.messages)) {
+    const fallbackText = body?.plain || body?.message || body?.error?.message || 'SAP returned an error without message text. Check the ECC dump and application log using the correlation reference.'
+    const sourceMessages = Array.isArray(body?.messages) ? body.messages : (Array.isArray(body?.error?.messages) ? body.error.messages : null)
+    const messages = (sourceMessages || [{ type: 'E', id: 'HTTP', number: String(status || 422), text: fallbackText }]).map(m => {
+      const normalized = { ...m, text: m.text || m.message || fallbackText }
+      return { ...normalized, field: inferField(normalized) }
+    })
     return new SapBusinessError(messages, undefined, status || 422)
   }
   // Exception text from the connectivity SDK can contain request headers.

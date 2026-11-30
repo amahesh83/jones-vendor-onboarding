@@ -54,7 +54,7 @@ function buildVendorPayload (r, cfg = {}, { testRun = false } = {}) {
     companyData: {
       companyCode: r.companyCode,
       reconAccount: r.reconAccount || cfg.accountType?.reconAccount || '',
-      paymentTerms: cfg.paymentTerm?.sapKey || '',
+      paymentTerms: cfg.financePaymentTerm || cfg.paymentTerm?.sapKey || '',
       paymentMethods: r.paymentMethods || '',
     },
     withholdingTax: wht,
