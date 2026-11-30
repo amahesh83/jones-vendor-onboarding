@@ -251,8 +251,39 @@ describe('vendor onboarding journey', () => {
     await R.idle()
     d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
     assert.equal(d.request.status, 'CREATED')
-    const again = await POST(`/api/internal/requests/${x}/retry`, {}, as('adam'))
-    assert.equal(again.data.result, 'ALREADY_CREATED')
+    await fails(POST(`/api/internal/requests/${x}/retry`, {}, as('adam')), 409, /already present in ECC/)
+    const adapter = require('../srv/lib/sap').sap()
+    const originalRead = adapter.getVendor
+    const originalNumber = d.request.sapVendorNumber
+    try {
+      adapter.getVendor = async () => { throw new (require('../srv/lib/sap/errors').SapTransientError)('SAP is unavailable') }
+      await fails(POST(`/api/internal/requests/${x}/retry`, {}, as('adam')), 503, /no reprocessing was queued/)
+      const unchanged = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
+      assert.equal(unchanged.request.status, 'CREATED')
+    } finally { adapter.getVendor = originalRead }
+    const originalVendor = adapter._vendors().get(originalNumber)
+    adapter._vendors().delete(originalNumber)
+    adapter._vendors().set('999990', { ...originalVendor, vendorNumber: '999990' })
+    try {
+      await fails(POST(`/api/internal/requests/${x}/retry`, {}, as('adam')), 409, /matching vendor/)
+    } finally { adapter._vendors().delete('999990') }
+    try {
+      adapter.getVendor = async () => ({ result: 'NOT_FOUND' })
+      const recheck = await POST(`/api/internal/requests/${x}/retry`, {}, as('adam'))
+      assert.equal(recheck.data.result, 'UNCONFIRMED')
+      d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
+      assert.equal(d.request.status, 'SAP_ERROR')
+      assert.ok(d.events.some(e => e.event === 'SAP_RECONCILIATION_FAILED'))
+    } finally {
+      adapter.getVendor = originalRead
+    }
+    await POST(`/api/internal/requests/${x}/retry`, {}, as('adam'))
+    await R.idle()
+    d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
+    assert.equal(d.request.status, 'CREATED')
+    assert.ok(await adapter.getVendor(d.request.sapVendorNumber))
+    const recoveryAudit = await SELECT.from('jones.vob.AuditEvents').where({ request_ID: x, event: 'SAP_RETRY' })
+    assert.ok(recoveryAudit.some(e => JSON.parse(e.details || '{}').previousVendorNumber === originalNumber))
   })
 
   test('dashboard, list and CSV export', async () => {

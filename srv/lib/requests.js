@@ -13,6 +13,7 @@ const files = require('./files')
 const { sap } = require('./sap')
 const { buildVendorPayload } = require('./sap/mapping')
 const { plainEnglish } = require('./sap/errors')
+const { requireCreationResult, verifyVendor } = require('./sap/verification')
 const { buildFin010 } = require('./pdf')
 
 const { fail, iso, now } = U
@@ -801,9 +802,33 @@ async function retry (actor, id, input = {}) {
   if (!isAdmin(actor)) fail(403, 'NOT_ALLOWED', 'Only a master data admin can retry SAP creation.')
   const r = await load(id)
   if (r.status !== 'SAP_ERROR' && r.status !== 'CREATED') fail(409, 'WRONG_STATUS', 'Only requests with an SAP error can be retried.')
-  if (r.status === 'CREATED') return { status: 'CREATED', vendorNumber: r.sapVendorNumber, result: 'ALREADY_CREATED' }
+  if (r.sapVendorNumber) {
+    try {
+      await verifyVendor(sap(), r.sapVendorNumber)
+    } catch (e) {
+      if (e.kind === 'TRANSIENT') fail(503, 'SAP_OUTCOME_UNKNOWN', 'SAP is unavailable. The vendor could not be checked; no reprocessing was queued. Try again when SAP is available.')
+      if (e.kind !== 'BUSINESS' || !e.messages?.some(m => m.id === 'VOB' && m.number === 'MISSING')) fail(503, 'SAP_OUTCOME_UNKNOWN', 'SAP did not provide a definitive vendor lookup result. No reprocessing was queued; ask the SAP administrator to investigate.')
+      const duplicates = await sap().duplicates({ companyCode: r.companyCode, name: r.companyName, postCode: r.postCode, country: r.country, vatNumber: r.notVatRegistered ? '' : r.vatNumber, iban: r.iban })
+      if (duplicates.matches?.length) fail(409, 'ECC_VENDOR_EXISTS', 'A matching vendor is already present in ECC. Make changes directly in ECC; reprocessing is blocked.')
+      if (r.status === 'CREATED') {
+        await UPDATE(E.R).set({ status: 'SAP_ERROR', closedAt: null, createdInSapAt: null, pdfAttached: false,
+        sapMessagesJson: JSON.stringify({ kind: 'UNCONFIRMED', plain: e.message, messages: e.messages }) }).where({ ID: id, status: 'CREATED' })
+        await U.audit(id, actor, 'SAP_RECONCILIATION_FAILED', '', { previousVendorNumber: r.sapVendorNumber, fromStatus: 'CREATED', toStatus: 'SAP_ERROR' })
+        return { status: 'SAP_ERROR', result: 'UNCONFIRMED' }
+      }
+      // Explicit absence is required; a timeout never reaches this recovery branch.
+      if (input.createMissingBank !== undefined || input.reconAccount !== undefined) await setFinanceData(actor, id, input)
+      const changed = await UPDATE(E.R).set({ status: 'CREATING', sapRecoveryRequested: true, currentStep: null, stepSince: iso(now()) }).where({ ID: id, status: 'SAP_ERROR' })
+      if (!changed) fail(409, 'RETRY_PENDING', 'This request is already being reprocessed.')
+      await U.audit(id, actor, 'SAP_RETRY', '', { previousVendorNumber: r.sapVendorNumber, fromStatus: 'SAP_ERROR', toStatus: 'CREATING' })
+      await require('./sap/creation-queue').enqueue(id)
+      return { status: 'CREATING', startCreation: true }
+    }
+    fail(409, 'ECC_VENDOR_EXISTS', `Vendor ${r.sapVendorNumber} is already present in ECC. Make changes directly in ECC; reprocessing is blocked.`)
+  }
   if (input.createMissingBank !== undefined || input.reconAccount !== undefined) await setFinanceData(actor, id, input)
-  await UPDATE(E.R).set({ status: 'CREATING', currentStep: null, stepSince: iso(now()) }).where({ ID: id, status: 'SAP_ERROR' })
+  const changed = await UPDATE(E.R).set({ status: 'CREATING', sapRecoveryRequested: true, currentStep: null, stepSince: iso(now()) }).where({ ID: id, status: 'SAP_ERROR' })
+  if (!changed) fail(409, 'RETRY_PENDING', 'This request is already being reprocessed.')
   await U.audit(id, actor, 'SAP_RETRY', 'Retrying SAP creation')
   await require('./sap/creation-queue').enqueue(id)
   return { status: 'CREATING', startCreation: true }
@@ -844,9 +869,12 @@ async function createInSap (id, { attempt = 1 } = {}) {
   if (!r || r.status !== 'CREATING') return
   const cfg = await tx(() => config())
   const payload = await tx(() => payloadFor(r, cfg, false))
+  payload.recoverMissingVendor = !!r.sapRecoveryRequested
   let result, error
   try {
     result = await sap().createVendor(payload)
+    requireCreationResult(result)
+    await verifyVendor(sap(), result.vendorNumber)
   } catch (e) {
     error = e
     await tx(() => UPDATE(E.R).set({ sapAttempts: (r.sapAttempts || 0) + 1 }).where({ ID: id }))
@@ -864,6 +892,10 @@ async function createInSap (id, { attempt = 1 } = {}) {
     return
   }
   await tx(async () => {
+    if (r.sapVendorNumber && r.sapVendorNumber !== result.vendorNumber) {
+      await UPDATE(E.N).set({ status: 'SUPERSEDED' }).where({ request_ID: id, status: 'SENT', template: { in: ['createdRequester', 'createdVendor'] } })
+      await U.audit(id, U.SYSTEM, 'SAP_VENDOR_NUMBER_REPLACED', '', { previousVendorNumber: r.sapVendorNumber, confirmedVendorNumber: result.vendorNumber })
+    }
     await UPDATE(E.R).set({ status: 'CREATED', sapVendorNumber: result.vendorNumber, createdInSapAt: iso(now()), closedAt: iso(now()), currentStep: null, sapMessagesJson: JSON.stringify({ messages: result.messages, result: result.result }) }).where({ ID: id })
     await U.audit(id, U.SYSTEM, 'CREATED', result.result === 'ALREADY_CREATED' ? `SAP already had vendor ${result.vendorNumber} for this request (no duplicate created)` : `Vendor ${result.vendorNumber} created in SAP company code ${r.companyCode}`)
   })
@@ -1040,7 +1072,7 @@ function nextAction (r) {
     SUBMITTED: 'The system checks the details and possible duplicates, then starts the saved approval route.',
     CREATING: 'The system creates the vendor in SAP. Usually a few moments; temporary failures are retried automatically.',
     SAP_ERROR: 'A master data administrator reviews the SAP error, corrects the allowed finance fields and retries. No completion time is guaranteed until the error is resolved.',
-    CREATED: `Vendor ${r.sapVendorNumber || ''} is ready. The vendor and requester are notified; the completed form and documents are attached in SAP.`,
+    CREATED: `Vendor ${r.sapVendorNumber || ''} is recorded as created. ${r.pdfAttached ? 'Documents are attached in SAP.' : 'Document attachment is not confirmed.'} Check the timeline for notification delivery.`,
     REJECTED: 'This request is closed. The requester sees the reason; the vendor receives a neutral update.',
     CANCELLED: 'This request is closed. The requester can send a new invitation if onboarding is still needed.',
     EXPIRED: 'The requester can resend the invitation to provide a fresh secure link.',
@@ -1155,7 +1187,7 @@ async function detail (actor, id, { revealBank = false } = {}) {
       simulate: (can.ok && r.status === 'PENDING_FINANCE') || (r.status === 'SAP_ERROR' && isAdmin(actor)),
       justify: can.ok && !!r.duplicateBlocking && !r.duplicateJustification,
       requesterEdit: can.ok && r.status === 'PENDING_REQUESTER',
-      retry: r.status === 'SAP_ERROR' && isAdmin(actor),
+      retry: ['SAP_ERROR', 'CREATED'].includes(r.status) && isAdmin(actor),
       adminReject: r.status === 'SAP_ERROR' && isAdmin(actor),
       resend: (owner || isAdmin(actor)) && ['INVITED', 'IN_PROGRESS', 'RETURNED', 'EXPIRED'].includes(r.status),
       changeEmail: (owner || isAdmin(actor)) && r.status === 'INVITED',

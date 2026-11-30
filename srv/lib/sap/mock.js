@@ -89,7 +89,16 @@ async function createVendor (payload) {
   await delay(250)
   const existing = byRequest.get(payload.requestId)
   if (existing && !payload.testRun) {
+    if (!vendors.has(existing)) {
+      if (!payload.recoverMissingVendor) throw new SapBusinessError([{ type: 'E', text: 'Request log points to a missing vendor; recovery is required.' }])
+    } else {
     return { result: 'ALREADY_CREATED', vendorNumber: existing, messages: [{ type: 'S', text: `Vendor ${existing} already exists for ${payload.requestId}` }] }
+    }
+  }
+  if (payload.recoverMissingVendor && !payload.testRun) {
+    const found = await duplicates({ name: [payload.central.name1, payload.central.name2].filter(Boolean).join(' '), postCode: payload.central.postCode, vatNumber: payload.central.vatNumber, iban: payload.bank.iban })
+    const taxMatch = [...vendors.values()].some(v => payload.central.companyRegNo && v.country === payload.central.country && v.payload?.central.companyRegNo === payload.central.companyRegNo)
+    if (found.matches.length || taxMatch) throw new SapBusinessError([{ type: 'E', text: 'A matching vendor is already present in ECC. Make changes directly in ECC; reprocessing is blocked.' }])
   }
   const msgs = check(payload)
   if (msgs.some(m => m.type === 'E')) throw new SapBusinessError(msgs)

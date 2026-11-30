@@ -118,6 +118,7 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
     TYPES: BEGIN OF ty_payload,
              request_id    TYPE char20,
              test_run      TYPE abap_bool,
+             recover_missing_vendor TYPE abap_bool,
              company_code  TYPE bukrs,
              account_group TYPE ktokk,
              BEGIN OF central,
@@ -322,11 +323,59 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
       RETURN.
     ENDIF.
     " Idempotency: one vendor per request id, ever.
+    DATA lv_replace_stale TYPE abap_bool.
     SELECT SINGLE lifnr FROM zvob_reqlog WHERE request_id = @ls_p-request_id AND status = 'CREATED' INTO @DATA(lv_existing).
     IF sy-subrc = 0 AND ls_p-test_run = abap_false.
+      SELECT SINGLE lifnr FROM lfa1 WHERE lifnr = @lv_existing INTO @DATA(lv_confirmed).
+      IF sy-subrc <> 0.
+        IF ls_p-recover_missing_vendor = abap_true.
+          SELECT SINGLE lifnr FROM lfb1 WHERE lifnr = @lv_existing INTO @DATA(lv_orphan_company).
+          DATA(lv_orphan_company_subrc) = sy-subrc.
+          SELECT SINGLE lifnr FROM lfm1 WHERE lifnr = @lv_existing INTO @DATA(lv_orphan_purchasing).
+          IF lv_orphan_company_subrc <> 0 AND sy-subrc <> 0.
+            lv_replace_stale = abap_true.
+          ENDIF.
+        ENDIF.
+        IF lv_replace_stale = abap_false.
+        rs_result-has_errors = abap_true.
+        rs_result-result = 'ERROR'.
+        APPEND VALUE #( type = 'E' text = 'Request log points to a missing vendor. Reconcile LFA1 and ZVOB_REQLOG before retrying; no new vendor was attempted.' ) TO rs_result-messages.
+        RETURN.
+        ENDIF.
+      ENDIF.
+      IF lv_replace_stale = abap_false.
+      SELECT SINGLE lifnr FROM lfb1 WHERE lifnr = @lv_existing AND bukrs = @ls_p-company_code INTO @DATA(lv_existing_company).
+      DATA(lv_existing_company_subrc) = sy-subrc.
+      SELECT SINGLE lifnr FROM lfm1 WHERE lifnr = @lv_existing AND ekorg = @ls_p-purchasing-purchasing_org INTO @DATA(lv_existing_purchasing).
+      IF lv_existing_company_subrc <> 0 OR sy-subrc <> 0.
+        rs_result-has_errors = abap_true.
+        rs_result-result = 'ERROR'.
+        APPEND VALUE #( type = 'E' text = 'Request log points to an incomplete vendor. Reconcile company and purchasing data before retrying.' ) TO rs_result-messages.
+        RETURN.
+      ENDIF.
       rs_result = VALUE #( result = 'ALREADY_CREATED' vendor_number = lv_existing
                            messages = VALUE #( ( type = 'S' text = |Vendor { lv_existing } already exists for { ls_p-request_id }| ) ) ).
       RETURN.
+      ENDIF.
+    ENDIF.
+
+    IF ls_p-recover_missing_vendor = abap_true AND ls_p-test_run = abap_false.
+      DATA(lo_recovery_check) = NEW zcl_vob_duplicate_check( ).
+      DATA(lt_recovery_matches) = lo_recovery_check->check( VALUE #(
+        company_code = ls_p-company_code country = ls_p-central-country
+        name = |{ ls_p-central-name1 } { ls_p-central-name2 }|
+        post_code = ls_p-central-post_code vat_number = ls_p-central-vat_number iban = ls_p-bank-iban ) ).
+      DATA lv_tax_match TYPE lifnr.
+      IF ls_p-central-company_reg_no IS NOT INITIAL.
+        SELECT SINGLE lifnr FROM lfa1 WHERE stcd1 = @ls_p-central-company_reg_no
+          AND land1 = @ls_p-central-country INTO @lv_tax_match.
+      ENDIF.
+      IF lt_recovery_matches IS NOT INITIAL OR lv_tax_match IS NOT INITIAL.
+        rs_result-has_errors = abap_true.
+        rs_result-result = 'ERROR'.
+        APPEND VALUE #( type = 'E' text = 'A matching vendor is already present in ECC. Make changes directly in ECC; reprocessing is blocked.' ) TO rs_result-messages.
+        RETURN.
+      ENDIF.
     ENDIF.
 
     ensure_bank( EXPORTING is_p = ls_p CHANGING ct_messages = rs_result-messages ).
@@ -358,7 +407,8 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
       APPEND VALUE #( type = ls_m-type id = ls_m-id number = ls_m-number text = ls_m-message ) TO rs_result-messages.
     ENDLOOP.
 
-    IF ls_mes_err-is_error = abap_true OR line_exists( rs_result-messages[ type = 'E' ] ).
+    IF ls_mes_err-is_error = abap_true OR line_exists( rs_result-messages[ type = 'E' ] )
+      OR line_exists( rs_result-messages[ type = 'A' ] ) OR line_exists( rs_result-messages[ type = 'X' ] ).
       ROLLBACK WORK.
       rs_result-has_errors = abap_true.
       rs_result-result = 'ERROR'.
@@ -388,7 +438,11 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     ls_reqlog-created_by = sy-uname.
     ls_reqlog-created_on = sy-datum.
     ls_reqlog-created_at = sy-uzeit.
-    INSERT zvob_reqlog FROM @ls_reqlog.
+    IF lv_replace_stale = abap_true.
+      MODIFY zvob_reqlog FROM @ls_reqlog.
+    ELSE.
+      INSERT zvob_reqlog FROM @ls_reqlog.
+    ENDIF.
     IF sy-subrc <> 0.
       ROLLBACK WORK.
       rs_result-has_errors = abap_true.
@@ -397,6 +451,21 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
       RETURN.
     ENDIF.
     COMMIT WORK AND WAIT.
+    " VERIFY IN DEV: update task completion and table read-back on the installed VMD_EI_API.
+    DATA(lv_commit_subrc) = sy-subrc.
+    SELECT SINGLE lifnr FROM lfa1 BYPASSING BUFFER
+      WHERE lifnr = @rs_result-vendor_number INTO @DATA(lv_saved_vendor).
+    DATA(lv_central_subrc) = sy-subrc.
+    SELECT SINGLE lifnr FROM lfb1 BYPASSING BUFFER
+      WHERE lifnr = @rs_result-vendor_number AND bukrs = @ls_p-company_code INTO @DATA(lv_saved_company).
+    DATA(lv_company_subrc) = sy-subrc.
+    SELECT SINGLE lifnr FROM lfm1 BYPASSING BUFFER
+      WHERE lifnr = @rs_result-vendor_number AND ekorg = @ls_p-purchasing-purchasing_org INTO @DATA(lv_saved_purchasing).
+    IF lv_commit_subrc <> 0 OR lv_central_subrc <> 0 OR lv_company_subrc <> 0 OR sy-subrc <> 0.
+      rs_result-has_errors = abap_true.
+      rs_result-result = 'ERROR'.
+      APPEND VALUE #( type = 'E' text = 'SAP commit or vendor read-back failed. Outcome unconfirmed: inspect SM13, ST22 and ZVOB_REQLOG before retrying. A number may have been allocated.' ) TO rs_result-messages.
+    ENDIF.
   ENDMETHOD.
 
   METHOD map_to_vmds.
@@ -421,8 +490,10 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     " Bank: VERIFY IN DEV structure CVIS_EI_BANKDETAIL / IBAN field name
     APPEND VALUE #( task = 'I'
                     data_key = VALUE #( banks = is_p-bank-country bankl = is_p-bank-bank_key bankn = is_p-bank-bank_account )
-                    data = VALUE #( koinh = is_p-bank-account_holder iban = is_p-bank-iban )
-                    datax = VALUE #( koinh = abap_true iban = abap_true ) )
+                    data = VALUE #( koinh = is_p-bank-account_holder iban = is_p-bank-iban
+                                    iban_from_date = COND #( WHEN is_p-bank-iban IS NOT INITIAL THEN sy-datum ) )
+                    datax = VALUE #( koinh = abap_true iban = abap_true
+                                     iban_from_date = xsdbool( is_p-bank-iban IS NOT INITIAL ) ) )
       TO ls_vendor-central_data-bankdetail-bankdetails.
 
     " Company code data

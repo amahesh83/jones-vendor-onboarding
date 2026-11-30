@@ -1,5 +1,7 @@
 # ECC side: ABAP package ZVOB (install guide)
 
+Creation hardening: VERIFY IN DEV the installed VMD_EI_API update task behaviour, COMMIT WORK AND WAIT sy-subrc and buffered-table bypass for LFA1/LFB1/LFM1. Exercise an update termination and stale ZVOB_REQLOG entry before deploying. See [creation recovery](sap-creation-recovery.md).
+
 The CAP app talks to ECC only through the small REST API in `abap/src/`, reached via a BTP destination and the Cloud Connector. ABAP 7.50 syntax only (ECC 6.0 EHP8).
 
 > **Status: packaged sources, not compiled in SAP.** The abapGit package now includes class/interface descriptors, package metadata, the idempotency table and ABAP Unit sources. A local ABAP parser check is available, but is not an ECC compilation or an ABAP Unit execution. Every `VERIFY IN DEV` item must be checked in Jones DEV before transport.

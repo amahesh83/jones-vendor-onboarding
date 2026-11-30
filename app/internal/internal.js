@@ -286,7 +286,7 @@
           ${a.reject ? html`<button class="btn btn-bad" id="reject">Reject</button>` : ''}
           ${a.adminReject ? html`<button class="btn btn-bad" id="adminReject">Reject</button>` : ''}
           ${a.sendBack ? html`<button class="btn btn-warn" id="sendBack">↩️ Send back to vendor</button>` : ''}
-          ${a.retry ? html`<button class="btn btn-primary" id="retry">🔁 Retry in SAP</button>` : ''}
+          ${a.retry ? html`<button class="btn btn-primary" id="retry">${r.status === 'CREATED' ? 'Recheck SAP vendor' : '🔁 Check & reprocess in SAP'}</button>` : ''}
           ${a.approve || a.approveBlocker ? html`<button class="btn btn-ok btn-lg" id="approve" ${a.approve ? '' : raw('disabled')} title="${a.approveBlocker || ''}">✓ Approve${r.currentStep?.code === 'FINANCE' ? ' & create in SAP' : ''}</button>` : ''}
         </div>${a.approveBlocker ? html`<div class="small" style="text-align:right;color:var(--warn);font-weight:600;margin-top:6px">${a.approveBlocker}</div>` : ''}</div>` : ''}
       </div>`

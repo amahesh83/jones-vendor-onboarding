@@ -110,6 +110,7 @@ entity VendorRequests : cuid, managed {
   sapVendorNumber        : String(10);
   sapMessagesJson        : LargeString;
   sapAttempts            : Integer default 0;
+  sapRecoveryRequested   : Boolean default false;
   pdfAttached            : Boolean default false;
 
   // reminders
