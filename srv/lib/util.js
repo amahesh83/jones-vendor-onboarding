@@ -76,6 +76,7 @@ const AUDIT_MESSAGES = {
   ROUTE_ASSIGNED: 'Approval route assigned', CHECKS_RUN: 'Automated checks completed', REQUESTER_CHANGED: 'Request classification updated',
   APPROVED: 'Approval step completed', SENT_BACK: 'Request sent back to the vendor', ROUTE_REASSIGNED: 'Approval route updated after reclassification',
   REJECTED: 'Request rejected', BANK_CALLBACK: 'Bank call-back recorded', FINANCE_DATA: 'Finance data updated',
+  TAX_DATA_CHANGED: 'Approver corrected vendor tax data',
   SAP_SIMULATED: 'SAP check completed', DUPLICATE_JUSTIFIED: 'Duplicate review completed', SAP_RETRY: 'SAP creation retry started',
   SAP_ERROR: 'SAP creation needs administrator attention', CREATED: 'Vendor created in SAP', ATTACHED: 'SAP attachments processed',
   ATTACH_FAILED: 'SAP attachments could not be added', DOCUMENT_VIEWED: 'A supporting document was viewed',
@@ -106,7 +107,7 @@ async function audit (requestId, actor, event, _message, _details) {
     actorName: actor?.name || 'System',
     event,
     message: auditMessage(event, _message),
-    details: null,
+    details: event === 'TAX_DATA_CHANGED' && _details ? JSON.stringify(_details) : null,
   })
 }
 

@@ -452,6 +452,31 @@ async function canAct (actor, r, decisions) {
   return W.canAct(actor, r, decisions, checks)
 }
 
+async function updateVendorTax (actor, id, input) {
+  const r = await load(id)
+  if (r.status.startsWith('PENDING_')) {
+    const can = await canAct(actor, r, await decisionsOf(id))
+    if (!can.ok || can.step?.code === 'REQUESTER') fail(403, 'NOT_ALLOWED', can.reason || 'Only an assigned approver can correct tax details.')
+  } else if (r.status === 'SAP_ERROR') {
+    if (!isAdmin(actor)) fail(403, 'NOT_ALLOWED', 'Only a master data admin can correct data after an SAP error.')
+  } else fail(409, 'WRONG_STATUS', 'Tax details can only be corrected by the active approver or an admin handling an SAP error.')
+
+  if (!input || input.vatNumber === undefined) fail(422, 'INVALID', 'Enter the corrected VAT number.', { errors: { vatNumber: 'Enter the corrected VAT number.' } })
+  const value = V.normalizeVat(input.vatNumber)
+  const error = V.checkVat(value, r.country)
+  if (error) fail(422, 'INVALID', 'Please correct the VAT number.', { errors: { vatNumber: error } })
+  if (value === V.normalizeVat(r.vatNumber || '')) return { changed: false }
+
+  await UPDATE(E.R).set({ vatNumber: value, sapSimulatedOk: false }).where({ ID: id })
+  const updated = { ...r, vatNumber: value, sapSimulatedOk: false }
+  const { result, blocking } = await runChecks(updated)
+  await UPDATE(E.R).set({ duplicatesJson: JSON.stringify(result), duplicateBlocking: blocking }).where({ ID: id })
+  await U.audit(id, actor, 'TAX_DATA_CHANGED', 'Approver corrected vendor tax data', {
+    changes: [{ field: 'vatNumber', from: r.vatNumber || '', to: value }],
+  })
+  return { changed: true }
+}
+
 async function decide (actor, id, action, payload = {}) {
   const r = await load(id)
   const decisions = await decisionsOf(id)
@@ -1042,11 +1067,13 @@ async function detail (actor, id, { revealBank = false } = {}) {
   }
   // Audit prose and approval comments are free text. Treat them as potentially
   // sensitive unless the caller has the explicit bank-data permission.
-  const visibleEvents = reveal ? events : events.map(e => ({
+  const visibleEvents = events.map(e => ({
     ID: e.ID, at: e.at, actorType: e.actorType,
-    actorId: e.actorType === 'VENDOR' ? 'vendor' : e.actorId,
-    actorName: e.actorType === 'VENDOR' ? 'Vendor' : e.actorName,
-    event: e.event, message: U.auditMessage(e.event, e.message), details: null,
+    actorId: e.actorType === 'VENDOR' && !reveal ? 'vendor' : e.actorId,
+    actorName: e.actorType === 'VENDOR' && !reveal ? 'Vendor' : e.actorName,
+    event: e.event,
+    message: reveal ? e.message : U.auditMessage(e.event, e.message),
+    details: e.event === 'TAX_DATA_CHANGED' ? U.parseJson(e.details, null) : null,
   }))
   const visibleDecisions = reveal ? decisions : decisions.map(d => ({ ...d, comment: redactKnownBankValues(d.comment, r) }))
   const visibleBankChecks = reveal ? bankChecks : bankChecks.map(b => ({
@@ -1118,6 +1145,7 @@ async function detail (actor, id, { revealBank = false } = {}) {
       sendBack: can.ok, reject: can.ok, why: can.ok ? undefined : (pendingStep ? can.reason : undefined),
       bankCheck: can.ok && (r.status === 'PENDING_BANK_CHECK' || (r.status === 'PENDING_FINANCE' && route.bankCheckMode === 'IN_FINANCE')),
       finance: (can.ok && r.status === 'PENDING_FINANCE') || (r.status === 'SAP_ERROR' && isAdmin(actor)),
+      vendorTaxEdit: (can.ok && can.step?.code !== 'REQUESTER' && r.status.startsWith('PENDING_')) || (r.status === 'SAP_ERROR' && isAdmin(actor)),
       simulate: (can.ok && r.status === 'PENDING_FINANCE') || (r.status === 'SAP_ERROR' && isAdmin(actor)),
       justify: can.ok && !!r.duplicateBlocking && !r.duplicateJustification,
       requesterEdit: can.ok && r.status === 'PENDING_REQUESTER',
@@ -1217,6 +1245,6 @@ async function anonymiseClosed (cfg) {
 module.exports = {
   E, config, load, ctxFor, createInvite, resendInvite, changeVendorEmail, cancel,
   vendorView, saveSection, uploadDocument, removeDocument, submit, missingDocuments,
-  decide, recordBankVerification, setFinanceData, simulate, justifyDuplicate, retry, adminReject,
+  decide, recordBankVerification, updateVendorTax, setFinanceData, simulate, justifyDuplicate, retry, adminReject,
   startCreation, createInSap, sendCreatedNotifications, idle, fin010, document, list, dashboard, detail, runJobs, vendorActor, financeDefaults, canSeeBank,
 }

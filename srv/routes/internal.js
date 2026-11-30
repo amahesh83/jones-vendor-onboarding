@@ -77,6 +77,7 @@ router.post('/requests/:id/approve', handle(async req => after(await R.decide(ac
 router.post('/requests/:id/send-back', handle(async req => R.decide(actorOf(req), req.params.id, 'sendBack', req.body || {})))
 router.post('/requests/:id/reject', handle(async req => R.decide(actorOf(req), req.params.id, 'reject', req.body || {})))
 router.post('/requests/:id/bank-verification', handle(async req => R.recordBankVerification(actorOf(req), req.params.id, req.body || {})))
+router.post('/requests/:id/vendor-tax', handle(async req => R.updateVendorTax(actorOf(req), req.params.id, req.body || {})))
 router.post('/requests/:id/finance', handle(async req => R.setFinanceData(actorOf(req), req.params.id, req.body || {})))
 router.post('/requests/:id/simulate', handle(async req => {
   const cds = require('@sap/cds')

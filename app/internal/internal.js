@@ -9,7 +9,7 @@
   const STEP_ICON = { REQUESTER: UI.icon('userCheck'), PURCHASING: UI.icon('cart'), PROCUREMENT: UI.icon('clipboard'), BANK_CHECK: UI.icon('phone'), FINANCE: UI.icon('euro') }
   const I = UI.icon
   const bubble = (name, tone = '') => html`<span class="icon-bubble ${tone}">${I(name)}</span>`
-  const EVENT_ICON = { INVITED: '✉️', VENDOR_STARTED: '✍️', VENDOR_SIGNED_IN: '🔑', SUBMITTED: '📨', CHECKS_RUN: '🔎', APPROVED: '✅', SENT_BACK: '↩️', REJECTED: '⛔', BANK_CALLBACK: '📞', SAP_SIMULATED: '🧪', CREATED: '🎉', SAP_ERROR: '🚨', SAP_RETRY: '🔁', ATTACHED: '📎', DOCUMENT_UPLOADED: '📄', EXPIRED: '⌛', CANCELLED: '🗑️', REMINDER: '⏰', ESCALATED: '📣', BANK_DATA_VIEWED: '👁️', FINANCE_DATA: '🧮', DUPLICATE_JUSTIFIED: '📝', INVITE_RESENT: '🔁', DOCUMENT_VIEWED: '👁️', PDF_DOWNLOADED: '🧾' }
+  const EVENT_ICON = { INVITED: '✉️', VENDOR_STARTED: '✍️', VENDOR_SIGNED_IN: '🔑', SUBMITTED: '📨', CHECKS_RUN: '🔎', APPROVED: '✅', SENT_BACK: '↩️', REJECTED: '⛔', BANK_CALLBACK: '📞', SAP_SIMULATED: '🧪', CREATED: '🎉', SAP_ERROR: '🚨', SAP_RETRY: '🔁', ATTACHED: '📎', DOCUMENT_UPLOADED: '📄', EXPIRED: '⌛', CANCELLED: '🗑️', REMINDER: '⏰', ESCALATED: '📣', BANK_DATA_VIEWED: '👁️', FINANCE_DATA: '🧮', TAX_DATA_CHANGED: '🧾', DUPLICATE_JUSTIFIED: '📝', INVITE_RESENT: '🔁', DOCUMENT_VIEWED: '👁️', PDF_DOWNLOADED: '🧾' }
   const chip = (tone, label) => html`<span class="chip tone-${tone}">${label}</span>`
   const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
   const has = r => ME.roles.includes(r)
@@ -196,6 +196,14 @@
     const ctx = { country: data.country, accountType: r.accountType, subcontractor: r.subcontractor, notVatRegistered: data.notVatRegistered }
     const kv = (label, v, key) => v || v === 0 ? html`<dt>${label}</dt><dd class="${key && changed.has(key) ? 'changed' : ''}">${v}${key && changed.has(key) ? html` <span class="small" title="Changed since the last review">✏️</span>` : ''}</dd>` : ''
     const section = s => V.fieldsFor(s, ctx).filter(f => f.type !== 'checkbox').map(f => kv(V.labelOf(f, ctx), f.key === 'country' ? r.countryName : f.key === 'iban' && d.bankRevealed ? V.formatIban(data.iban) : data[f.key], f.key))
+    const vatHelp = data.country === 'IE'
+      ? 'Irish VAT: start with IE, use a recognised Irish format such as IE1234567T, and enter without spaces. The check letter must match the digits.'
+      : 'Enter the VAT number with its country prefix and without spaces. The format is checked for the vendor’s country.'
+    const taxSection = data.notVatRegistered
+      ? kv('VAT', 'Not VAT registered')
+      : V.fieldsFor('tax', ctx).filter(f => f.type !== 'checkbox').map(f => f.key === 'vatNumber' && a.vendorTaxEdit
+          ? html`<dt>VAT number</dt><dd><div class="field"><input id="approverVat" value="${data.vatNumber || ''}" maxlength="20" autocapitalize="characters" spellcheck="false" aria-label="Corrected VAT number" aria-describedby="approverVatHelp approverVatError"><span class="hint" id="approverVatHelp">${vatHelp}</span><span class="err" id="approverVatError" role="alert" hidden></span><button class="btn btn-sm btn-primary" id="saveVendorTax" type="button" style="margin-top:8px">Save VAT correction</button></div></dd>`
+          : kv(V.labelOf(f, ctx), data[f.key], f.key))
     const dup = d.duplicates
     const sapMatches = dup?.sap?.matches || [], openMatches = dup?.open || []
     const sim = d.simulation, sapErr = r.status === 'SAP_ERROR' ? d.sap : null
@@ -250,7 +258,7 @@
 
             <div class="card"><div class="section-title">${bubble('building')}<h3 style="margin:0">Company</h3></div><dl class="kv">${section('company')}</dl></div>
             <div class="card"><div class="section-title">${bubble('users', 'info')}<h3 style="margin:0">Contacts</h3></div><dl class="kv">${section('contacts')}</dl></div>
-            <div class="card"><div class="section-title">${bubble('receipt', 'pink')}<h3 style="margin:0">Tax</h3></div><dl class="kv">${data.notVatRegistered ? kv('VAT', 'Not VAT registered') : ''}${section('tax')}</dl></div>
+            <div class="card"><div class="section-title">${bubble('receipt', 'pink')}<h3 style="margin:0">Tax</h3></div><dl class="kv">${taxSection}</dl></div>
             <div class="card"><div class="row between"><div class="section-title" style="margin:0">${bubble('bank', 'ok')}<h3 style="margin:0">Bank</h3></div>${a.revealBank ? html`<button class="btn btn-sm btn-ghost" id="reveal">${I('eye')} Show full details</button>` : d.bankRevealed ? html`<span class="pill" style="background:var(--warn-soft);color:var(--warn)">Full view logged</span>` : ''}</div>
               <dl class="kv" style="margin-top:12px">${section('bank')}${data.sortCode && V.isIbanCountry(data.country) ? kv('Sort code', V.formatSortCode(data.sortCode)) : ''}${data.bankAccountNo && V.isIbanCountry(data.country) ? kv('Account number', data.bankAccountNo) : ''}</dl></div>
           </div>
@@ -269,7 +277,7 @@
             </div>
             ${d.bankChecks.length ? html`<div class="card"><div class="section-title"><span class="icon-bubble">📞</span><h3 style="margin:0">Bank call-backs</h3></div>${d.bankChecks.map(b => html`<div class="small" style="margin-bottom:10px">${chip(b.outcome === 'CONFIRMED' ? 'success' : 'error', b.outcome === 'CONFIRMED' ? 'Confirmed' : 'Not confirmed')} <b>${b.userName}</b>${d.bankRevealed ? html` called ${b.numberCalled} (${b.numberSource.replace(/_/g, ' ').toLowerCase()}) and spoke to ${b.personSpokenTo}${b.notes ? html`<div class="muted">${b.notes}</div>` : ''}` : ' · callback evidence is restricted to bank-authorised roles'}, ${fmtDateTime(b.calledAt)}${b.round !== r.round ? ' · earlier round' : ''}</div>`)}</div>` : ''}
             <div class="card"><div class="section-title">${bubble('history')}<h3 style="margin:0">Timeline</h3></div>
-              <ul class="timeline">${d.events.map(e => html`<li><span class="dot ${/CREATED|APPROVED|CONFIRM/.test(e.event) ? 'ok' : /ERROR|REJECT|BLOCK|LOCK/.test(e.event) ? 'bad' : /SENT_BACK|EXPIRED|REMINDER|ESCALAT/.test(e.event) ? 'warn' : e.actorType === 'VENDOR' ? 'vendor' : ''}"></span><div class="small"><b>${EVENT_ICON[e.event] || '•'} ${e.actorName}</b> <span class="muted">${fmtDateTime(e.at)}</span></div><div class="small">${e.message}</div></li>`)}</ul>
+              <ul class="timeline">${d.events.map(e => html`<li><span class="dot ${/CREATED|APPROVED|CONFIRM/.test(e.event) ? 'ok' : /ERROR|REJECT|BLOCK|LOCK/.test(e.event) ? 'bad' : /SENT_BACK|EXPIRED|REMINDER|ESCALAT/.test(e.event) ? 'warn' : e.actorType === 'VENDOR' ? 'vendor' : ''}"></span><div class="small"><b>${EVENT_ICON[e.event] || '•'} ${e.actorName}</b> <span class="muted">${fmtDateTime(e.at)}</span></div><div class="small">${e.message}</div>${e.details?.changes?.map(change => html`<div class="small muted">${change.field === 'vatNumber' ? 'VAT number' : change.field}: ${change.from || '(blank)'} → ${change.to || '(blank)'}</div>`)}</li>`)}</ul>
             </div>
           </div>
         </div>
@@ -285,6 +293,25 @@
 
     const reload = (o = {}) => detail(id, { keep: true, ...o })
     const post = async (path, body, msg) => { try { const out = await api(`/api/internal/requests/${id}/${path}`, { method: 'POST', body }); if (msg) toast(msg, 'ok'); return out } catch (e) { errMsg(e); throw e } }
+    if ($('#saveVendorTax')) $('#saveVendorTax').onclick = async () => {
+      const input = $('#approverVat')
+      const errorBox = $('#approverVatError')
+      const showError = message => { errorBox.textContent = `⚠️ ${message}`; errorBox.hidden = false; input.focus() }
+      const value = V.normalizeVat(input.value)
+      const validationError = V.checkVat(value, data.country)
+      if (validationError) { showError(validationError); return }
+      if (value === V.normalizeVat(data.vatNumber || '')) { toast('VAT number is unchanged.', 'ok'); return }
+      try {
+        await api(`/api/internal/requests/${id}/vendor-tax`, { method: 'POST', body: { vatNumber: value } })
+        toast('VAT updated. Run the SAP simulation again.', 'ok')
+        reload()
+      } catch (e) {
+        const fieldError = e.details?.errors?.vatNumber
+        if (fieldError) showError(fieldError)
+        else errMsg(e)
+      }
+    }
+    if ($('#approverVat')) $('#approverVat').oninput = () => { $('#approverVatError').textContent = ''; $('#approverVatError').hidden = true }
     if ($('#reveal')) $('#reveal').onclick = () => reload({ reveal: true })
     if ($('#resend')) $('#resend').onclick = async () => { const out = await post('resend-invite', {}, 'New link sent ✉️'); if (out.devLink) devLinkModal(out.devLink); reload() }
     if ($('#chEmail')) $('#chEmail').onclick = () => promptModal('✉️ Change vendor email', 'New email address', 'email', async v => { await post('change-email', { email: v }, 'Email changed and new link sent'); reload() })

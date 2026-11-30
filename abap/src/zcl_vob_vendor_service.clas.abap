@@ -214,9 +214,10 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     ENDIF.
     SELECT DISTINCT t052~zterm AS code, t052u~text1 AS description
       FROM t052
-      INNER JOIN t052u
-        ON t052u~zterm = t052~zterm AND t052u~ztagg = t052~ztagg
-      WHERE t052u~spras = @sy-langu
+      LEFT OUTER JOIN t052u
+        ON t052u~zterm = t052~zterm
+       AND t052u~ztagg = t052~ztagg
+       AND t052u~spras = @sy-langu
       ORDER BY t052~zterm, t052u~text1
       INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-payment_terms.
     DELETE ADJACENT DUPLICATES FROM rs_lookup-payment_terms COMPARING code.

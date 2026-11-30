@@ -228,6 +228,9 @@
     const label = V.labelOf(f, c)
     const req = f.required && f.required(c)
     const err = errors[f.key], warn = warnings[f.key]
+    const help = f.key === 'vatNumber' && c.country === 'IE'
+      ? 'Irish VAT: put IE at the start, use a recognised Irish format (for example IE1234567T), and enter it without spaces. Spaces are removed automatically; the final check letter must match the digits.'
+      : f.help
     const id = 'f_' + f.key
     const cls = `field ${err ? 'invalid' : (v && !err ? 'valid' : '')}`
     if (f.type === 'checkbox') return html`<div class="field"><label class="check"><input type="checkbox" id="${id}" data-k="${f.key}" ${v ? raw('checked') : ''}> ${label}</label></div>`
@@ -241,7 +244,7 @@
     return html`<div class="${cls}" ${f.key === 'country' || f.key === 'companyName' || f.key === 'iban' ? raw('style="grid-column:1/-1"') : ''}>
       <label for="${id}">${label}${req ? html`<span class="req" aria-hidden="true">*</span>` : html` <span class="muted small">(optional)</span>`}</label>
       ${input}
-      ${err ? html`<span class="err" role="alert">⚠️ ${err}</span>` : warn ? html`<span class="warnmsg">💡 ${warn}</span>` : f.help ? html`<span class="hint" id="${id}_h">${f.help}</span>` : ''}
+      ${err ? html`<span class="err" role="alert">⚠️ ${err}</span>` : warn ? html`<span class="warnmsg">💡 ${warn}</span>` : help ? html`<span class="hint" id="${id}_h">${help}</span>` : ''}
     </div>`
   }
 
