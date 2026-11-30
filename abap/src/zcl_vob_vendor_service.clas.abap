@@ -453,14 +453,14 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     COMMIT WORK AND WAIT.
     " VERIFY IN DEV: update task completion and table read-back on the installed VMD_EI_API.
     DATA(lv_commit_subrc) = sy-subrc.
-    SELECT SINGLE lifnr FROM lfa1 BYPASSING BUFFER
-      WHERE lifnr = @rs_result-vendor_number INTO @DATA(lv_saved_vendor).
+    SELECT SINGLE lifnr FROM lfa1
+      WHERE lifnr = @rs_result-vendor_number INTO @DATA(lv_saved_vendor) BYPASSING BUFFER.
     DATA(lv_central_subrc) = sy-subrc.
-    SELECT SINGLE lifnr FROM lfb1 BYPASSING BUFFER
-      WHERE lifnr = @rs_result-vendor_number AND bukrs = @ls_p-company_code INTO @DATA(lv_saved_company).
+    SELECT SINGLE lifnr FROM lfb1
+      WHERE lifnr = @rs_result-vendor_number AND bukrs = @ls_p-company_code INTO @DATA(lv_saved_company) BYPASSING BUFFER.
     DATA(lv_company_subrc) = sy-subrc.
-    SELECT SINGLE lifnr FROM lfm1 BYPASSING BUFFER
-      WHERE lifnr = @rs_result-vendor_number AND ekorg = @ls_p-purchasing-purchasing_org INTO @DATA(lv_saved_purchasing).
+    SELECT SINGLE lifnr FROM lfm1
+      WHERE lifnr = @rs_result-vendor_number AND ekorg = @ls_p-purchasing-purchasing_org INTO @DATA(lv_saved_purchasing) BYPASSING BUFFER.
     IF lv_commit_subrc <> 0 OR lv_central_subrc <> 0 OR lv_company_subrc <> 0 OR sy-subrc <> 0.
       rs_result-has_errors = abap_true.
       rs_result-result = 'ERROR'.
