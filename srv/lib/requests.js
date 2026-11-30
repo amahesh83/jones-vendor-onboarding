@@ -619,7 +619,17 @@ async function setFinanceData (actor, id, input) {
     const value = String(input.paymentMethods).toUpperCase()
     if (!/^[A-Z0-9]{0,10}$/i.test(value)) errors.paymentMethods = 'Use payment method letters only, for example T.'
     else if (value === 'NT60' || cfg.paymentTerms.some(t => t.sapKey && t.sapKey === value)) errors.paymentMethods = 'This is a payment terms key, not a payment method. Choose the separate payment terms field.'
-    else patch.paymentMethods = value
+    else if (!value) patch.paymentMethods = ''
+    else {
+      try {
+        const live = await sap().lookups({ country: r.country, companyCode: r.companyCode, purchasingOrg: r.purchasingOrg })
+        const methods = live.reconAccounts?.paymentMethods || []
+        if (methods.some(method => String(method.value).toUpperCase() === value)) patch.paymentMethods = value
+        else errors.paymentMethods = `Payment method ${value} is not configured for company code ${r.companyCode} in SAP.`
+      } catch {
+        errors.paymentMethods = 'Could not verify this payment method against SAP. Reload the request and try again.'
+      }
+    }
   }
   if (input.financePaymentTerm !== undefined) {
     const value = String(input.financePaymentTerm).toUpperCase()

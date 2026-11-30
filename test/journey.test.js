@@ -106,6 +106,7 @@ describe('vendor onboarding journey', () => {
     assert.equal(full.data.iban, 'IE29AIBK93115212345678')
     await fails(GET(`/api/internal/requests/${id}?reveal=bank`, as('rachel')), 403)
     await POST(`/api/internal/requests/${id}/finance`, { whtType: 'RC', whtCode: 'R2', paymentMethods: 'T', financePaymentTerm: 'NT60', purchasingOrg: '0002' }, as('fiona'))
+    await fails(POST(`/api/internal/requests/${id}/finance`, { paymentMethods: 'X' }, as('fiona')), 422, /payment method.*not configured/i)
     d = (await GET(`/api/internal/requests/${id}`, as('fiona'))).data
     assert.equal(d.finance.paymentMethods, 'T')
     assert.equal(d.finance.financePaymentTerm, 'NT60')

@@ -61,6 +61,7 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
            tt_recon_accounts TYPE STANDARD TABLE OF ty_recon_account WITH DEFAULT KEY,
            BEGIN OF ty_value_count,
              value TYPE c LENGTH 20,
+             description TYPE string,
              vendor_count TYPE i,
            END OF ty_value_count,
            tt_value_counts TYPE STANDARD TABLE OF ty_value_count WITH DEFAULT KEY,
@@ -71,7 +72,6 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
              default_account TYPE akont,
              accounts TYPE tt_recon_accounts,
              payment_methods TYPE tt_value_counts,
-             payment_methods_default TYPE dzwels,
              company_payment_terms TYPE tt_value_counts,
              company_payment_terms_default TYPE dzterm,
            END OF ty_recon_lookup,
@@ -146,7 +146,7 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD company_codes.
-    SELECT bukrs AS code butxt AS name land1 AS country waers AS currency
+    SELECT bukrs AS code, butxt AS name, land1 AS country, waers AS currency
       FROM t001
       ORDER BY bukrs
       INTO CORRESPONDING FIELDS OF TABLE @rt_codes.
@@ -154,7 +154,7 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
 
   METHOD purchasing_orgs.
     " VERIFY IN DEV: T024E-EKOTX and T024E-BUKRS are present and describe the intended mapping.
-    SELECT ekorg AS code ekotx AS name bukrs AS company_code
+    SELECT ekorg AS code, ekotx AS name, bukrs AS company_code
       FROM t024e
       ORDER BY ekorg
       INTO CORRESPONDING FIELDS OF TABLE @rt_orgs.
@@ -163,7 +163,7 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
   METHOD banks.
     " Exact lookup only: do not expose/download a country's full bank directory.
     " VERIFY IN DEV: BNKA-BANKL technical type is BANKK in this ECC release.
-    SELECT SINGLE banks bankl banka swift
+    SELECT SINGLE banks, bankl, banka, swift
       FROM bnka
       WHERE banks = @iv_country AND bankl = @iv_bank_key
       INTO @DATA(ls_bank_row).
@@ -174,10 +174,13 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD recon_accounts.
-    " VERIFY IN DEV: LFB1-ZWELS and LFB1-ZTERM table fields on ECC 6.0 EHP8.
+    " VERIFY IN DEV: T042E-ZBUKR/ZLSCH, T042Z-LAND1/ZLSCH/TEXT1, and LFB1-ZTERM.
+    " T042E limits the list to payment methods enabled for this company code;
+    " LFB1-ZWELS is vendor usage data and is not the allowed-methods lookup.
     rs_lookup-company_code = iv_company_code.
+    SELECT SINGLE land1 FROM t001 WHERE bukrs = @iv_company_code INTO @DATA(lv_country).
     SELECT COUNT( * ) FROM lfb1 WHERE bukrs = @iv_company_code INTO @rs_lookup-total_vendors.
-    SELECT akont AS account COUNT( * ) AS vendor_count
+    SELECT akont AS account, COUNT( * ) AS vendor_count
       FROM lfb1
       WHERE bukrs = @iv_company_code AND akont <> @space
       GROUP BY akont
@@ -186,15 +189,16 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
       rs_lookup-uniform = abap_true.
       rs_lookup-default_account = rs_lookup-accounts[ 1 ]-account.
     ENDIF.
-    SELECT zwels AS value COUNT( * ) AS vendor_count
-      FROM lfb1
-      WHERE bukrs = @iv_company_code AND zwels <> @space
-      GROUP BY zwels
-      INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-payment_methods.
-    IF lines( rs_lookup-payment_methods ) = 1 AND rs_lookup-payment_methods[ 1 ]-vendor_count = rs_lookup-total_vendors.
-      rs_lookup-payment_methods_default = CONV dzwels( rs_lookup-payment_methods[ 1 ]-value ).
+    IF lv_country IS NOT INITIAL.
+      SELECT e~zlsch AS value, z~text1 AS description
+        FROM t042e AS e
+        INNER JOIN t042z AS z
+          ON z~zlsch = e~zlsch
+        WHERE e~zbukr = @iv_company_code AND z~land1 = @lv_country
+        ORDER BY e~zlsch
+        INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-payment_methods.
     ENDIF.
-    SELECT zterm AS value COUNT( * ) AS vendor_count
+    SELECT zterm AS value, COUNT( * ) AS vendor_count
       FROM lfb1
       WHERE bukrs = @iv_company_code AND zterm <> @space
       GROUP BY zterm
@@ -208,26 +212,26 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     " VERIFY IN DEV: LFM1-WEBRE and LFM1-KZAUT technical fields and their values.
     rs_lookup-purchasing_org = iv_purchasing_org.
     SELECT COUNT( * ) FROM lfm1 WHERE ekorg = @iv_purchasing_org INTO @rs_lookup-total_vendors.
-    SELECT zterm AS value COUNT( * ) AS vendor_count
+    SELECT zterm AS value, COUNT( * ) AS vendor_count
       FROM lfm1 WHERE ekorg = @iv_purchasing_org AND zterm <> @space
       GROUP BY zterm INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-payment_terms.
     IF lines( rs_lookup-payment_terms ) = 1 AND rs_lookup-payment_terms[ 1 ]-vendor_count = rs_lookup-total_vendors.
       rs_lookup-payment_terms_default = CONV dzterm( rs_lookup-payment_terms[ 1 ]-value ).
     ENDIF.
-    SELECT waers AS value COUNT( * ) AS vendor_count
+    SELECT waers AS value, COUNT( * ) AS vendor_count
       FROM lfm1 WHERE ekorg = @iv_purchasing_org AND waers <> @space
       GROUP BY waers INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-currency_values.
     IF lines( rs_lookup-currency_values ) = 1 AND rs_lookup-currency_values[ 1 ]-vendor_count = rs_lookup-total_vendors.
       rs_lookup-currency_default = CONV waers( rs_lookup-currency_values[ 1 ]-value ).
     ENDIF.
-    SELECT webre AS value COUNT( * ) AS vendor_count
+    SELECT webre AS value, COUNT( * ) AS vendor_count
       FROM lfm1 WHERE ekorg = @iv_purchasing_org
       GROUP BY webre INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-gr_based_iv_values.
     IF lines( rs_lookup-gr_based_iv_values ) = 1 AND rs_lookup-gr_based_iv_values[ 1 ]-vendor_count = rs_lookup-total_vendors.
       rs_lookup-gr_based_iv_uniform = abap_true.
       rs_lookup-gr_based_iv_default = COND #( WHEN rs_lookup-gr_based_iv_values[ 1 ]-value = 'X' THEN abap_true ELSE abap_false ).
     ENDIF.
-    SELECT kzaut AS value COUNT( * ) AS vendor_count
+    SELECT kzaut AS value, COUNT( * ) AS vendor_count
       FROM lfm1 WHERE ekorg = @iv_purchasing_org
       GROUP BY kzaut INTO CORRESPONDING FIELDS OF TABLE @rs_lookup-automatic_po_values.
     IF lines( rs_lookup-automatic_po_values ) = 1 AND rs_lookup-automatic_po_values[ 1 ]-vendor_count = rs_lookup-total_vendors.
@@ -245,6 +249,7 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
 
   METHOD create_vendor.
     DATA ls_p TYPE ty_payload.
+    DATA ls_reqlog TYPE zvob_reqlog.
     /ui2/cl_json=>deserialize( EXPORTING json = iv_json pretty_name = /ui2/cl_json=>pretty_mode-camel_case CHANGING data = ls_p ).
 
     IF ls_p-request_id IS INITIAL OR ls_p-company_code IS INITIAL
@@ -336,8 +341,13 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
       RETURN.
     ENDIF.
     rs_result-result = 'CREATED'.
-    INSERT zvob_reqlog FROM @( VALUE #( request_id = ls_p-request_id lifnr = rs_result-vendor_number status = 'CREATED'
-                                         created_by = sy-uname created_on = sy-datum created_at = sy-uzeit ) ).
+    ls_reqlog-request_id = ls_p-request_id.
+    ls_reqlog-lifnr      = rs_result-vendor_number.
+    ls_reqlog-status     = 'CREATED'.
+    ls_reqlog-created_by = sy-uname.
+    ls_reqlog-created_on = sy-datum.
+    ls_reqlog-created_at = sy-uzeit.
+    INSERT zvob_reqlog FROM @ls_reqlog.
     IF sy-subrc <> 0.
       ROLLBACK WORK.
       rs_result-has_errors = abap_true.

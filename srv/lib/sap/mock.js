@@ -47,7 +47,7 @@ async function lookups ({ country = 'IE', companyCode = 'IE01', bankKey = '' } =
     banks: bankKey ? [{ country, bankKey, name: 'Synthetic mock bank key', swift: '' }] : [],
     // These fixtures are intentionally synthetic and exist only for demo/test
     // workflows. Production defaults are read from the connected ECC system.
-    reconAccounts: { companyCode, totalVendors: 1, uniform: true, defaultAccount: '9999999999', accounts: [{ account: '9999999999', count: 1 }] },
+    reconAccounts: { companyCode, totalVendors: 1, uniform: true, defaultAccount: '9999999999', accounts: [{ account: '9999999999', count: 1 }], paymentMethods: [{ value: 'T', description: 'Bank transfer', vendorCount: 0 }] },
     purchasingDefaults: { purchasingOrg: '0002', totalVendors: 1, paymentTerms: [{ value: 'NT30', count: 1 }], currencies: [{ value: 'EUR', count: 1 }], grBasedIvUniform: true, grBasedIvDefault: true, automaticPoUniform: true, automaticPoDefault: true },
   }
 }
