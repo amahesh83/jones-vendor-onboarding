@@ -4,7 +4,12 @@ const V = require('./validation')
 const { isProduction, fail } = require('./util')
 const { PDFDocument } = require('pdf-lib')
 function assertEnabled () {
-  if (isProduction() || !/dev-auth/.test(String(cds.env.requires?.auth?.impl || ''))) fail(404, 'NOT_FOUND', 'Not found.')
+  if (!syntheticDataEnabled()) fail(404, 'NOT_FOUND', 'Not found.')
+}
+function syntheticDataEnabled () {
+  const localDemo = !isProduction() && /dev-auth/.test(String(cds.env.requires?.auth?.impl || ''))
+  const optedInNonprod = process.env.VOB_ENVIRONMENT === 'nonprod' && process.env.VOB_ENABLE_SYNTHETIC_DATA === 'true'
+  return localDemo || optedInNonprod
 }
 function syntheticIeVat (digits) {
   const sum = [...digits].reduce((total, digit, index) => total + Number(digit) * (8 - index), 0)
@@ -45,4 +50,4 @@ async function fill (r, section, options = {}) {
   }
   return R.vendorView(await R.load(r.ID))
 }
-module.exports = { assertEnabled, example, fill }
+module.exports = { assertEnabled, example, fill, syntheticDataEnabled }

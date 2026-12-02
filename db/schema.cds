@@ -9,7 +9,7 @@ using { cuid, managed } from '@sap/cds/common';
 type Status : String(30) enum {
   INVITED; IN_PROGRESS; SUBMITTED; PENDING_REQUESTER; PENDING_PURCHASING;
   PENDING_PROCUREMENT; PENDING_BANK_CHECK; PENDING_FINANCE; RETURNED;
-  CREATING; SAP_ERROR; CREATED; REJECTED; CANCELLED; EXPIRED;
+  CREATING; SAP_ERROR; CONFIRMATION_PENDING; CONFIRMATION_ERROR; CREATED; REJECTED; CANCELLED; EXPIRED;
 }
 
 entity VendorRequests : cuid, managed {
@@ -32,6 +32,7 @@ entity VendorRequests : cuid, managed {
   accountType            : String(4);
   paymentTerms           : String(10);
   currency               : String(3);
+  documentPolicySnapshot : LargeString; // document requirements captured when the invitation is created
   vendorContactName      : String(120);
   vendorEmail            : String(255);
   inviteExpiresAt        : Timestamp;
@@ -108,6 +109,9 @@ entity VendorRequests : cuid, managed {
   sapSimulatedAt         : Timestamp;
   sapSimulationJson      : LargeString;
   sapVendorNumber        : String(10);
+  sapCreateFingerprint   : String(64);
+  sapConfirmedAt         : Timestamp;
+  sapConfirmationJson    : LargeString;
   sapMessagesJson        : LargeString;
   sapAttempts            : Integer default 0;
   sapRecoveryRequested   : Boolean default false;

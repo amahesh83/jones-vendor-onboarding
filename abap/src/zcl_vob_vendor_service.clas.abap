@@ -17,6 +17,21 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
              has_errors    TYPE abap_bool,
              messages      TYPE tt_messages,
            END OF ty_result,
+           BEGIN OF ty_confirmation_proof,
+             request_id       TYPE char36,
+             request_number   TYPE char20,
+             company_code     TYPE bukrs,
+             payload_sha256   TYPE char64,
+           END OF ty_confirmation_proof,
+           BEGIN OF ty_confirmation,
+             result                       TYPE string,
+             vendor_number                TYPE lifnr,
+             sensitive_changes_confirmed  TYPE abap_bool,
+             central_confirmed            TYPE abap_bool,
+             company_code_confirmed       TYPE abap_bool,
+             has_errors                   TYPE abap_bool,
+             messages                     TYPE tt_messages,
+           END OF ty_confirmation,
            BEGIN OF ty_ping,
              ok      TYPE abap_bool,
              system  TYPE sysysid,
@@ -111,12 +126,20 @@ CLASS zcl_vob_vendor_service DEFINITION PUBLIC FINAL CREATE PUBLIC.
     METHODS duplicates IMPORTING iv_json TYPE string RETURNING VALUE(rs_dup) TYPE ty_duplicates.
     METHODS create_vendor IMPORTING iv_json TYPE string RETURNING VALUE(rs_result) TYPE ty_result.
     METHODS read_vendor IMPORTING iv_lifnr TYPE lifnr RETURNING VALUE(rs_result) TYPE ty_result.
+    METHODS confirm_vendor
+      IMPORTING iv_lifnr TYPE lifnr is_proof TYPE ty_confirmation_proof
+      RETURNING VALUE(rs_result) TYPE ty_result.
+    METHODS confirmation_state
+      IMPORTING iv_lifnr TYPE lifnr is_proof TYPE ty_confirmation_proof
+      RETURNING VALUE(rs_state) TYPE ty_confirmation.
     METHODS add_attachment IMPORTING iv_lifnr TYPE lifnr iv_json TYPE string RETURNING VALUE(rs_result) TYPE ty_result.
 
   PRIVATE SECTION.
     " Shape of the JSON body sent by the CAP app (srv/lib/sap/mapping.js)
     TYPES: BEGIN OF ty_payload,
              request_id    TYPE char20,
+             vob_request_id TYPE char36,
+             confirmation_fingerprint TYPE char64,
              test_run      TYPE abap_bool,
              recover_missing_vendor TYPE abap_bool,
              company_code  TYPE bukrs,
@@ -297,11 +320,19 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     ls_p-purchasing-purchasing_org = '0002'.
 
     IF ls_p-request_id IS INITIAL OR ls_p-company_code IS INITIAL
+      OR ls_p-vob_request_id IS INITIAL OR ls_p-confirmation_fingerprint IS INITIAL
       OR ( ls_p-account_group <> 'YBIV' AND ls_p-account_group <> 'YBCS'
        AND ls_p-account_group <> 'YBSP' AND ls_p-account_group <> 'YBVE' ).
       rs_result-has_errors = abap_true.
       rs_result-result = 'ERROR'.
       APPEND VALUE #( type = 'E' text = 'Request ID, a company code and an allowed account group are required.' ) TO rs_result-messages.
+      RETURN.
+    ENDIF.
+    FIND REGEX '^[A-Fa-f0-9]{64}$' IN ls_p-confirmation_fingerprint.
+    IF sy-subrc <> 0.
+      rs_result-has_errors = abap_true.
+      rs_result-result = 'ERROR'.
+      APPEND VALUE #( type = 'E' text = 'A valid 64-character approved-payload fingerprint is required.' ) TO rs_result-messages.
       RETURN.
     ENDIF.
     SELECT SINGLE bukrs FROM t001 WHERE bukrs = @ls_p-company_code INTO @DATA(lv_company_code).
@@ -326,8 +357,9 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     ENDIF.
     " Idempotency: one vendor per request id, ever.
     DATA lv_replace_stale TYPE abap_bool.
-    SELECT SINGLE lifnr FROM zvob_reqlog WHERE request_id = @ls_p-request_id AND status = 'CREATED' INTO @DATA(lv_existing).
+    SELECT SINGLE * FROM zvob_reqlog WHERE request_id = @ls_p-request_id AND status = 'CREATED' INTO @DATA(ls_existing_log).
     IF sy-subrc = 0 AND ls_p-test_run = abap_false.
+      DATA(lv_existing) = ls_existing_log-lifnr.
       SELECT SINGLE lifnr FROM lfa1 WHERE lifnr = @lv_existing INTO @DATA(lv_confirmed).
       IF sy-subrc <> 0.
         IF ls_p-recover_missing_vendor = abap_true.
@@ -346,6 +378,14 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
         ENDIF.
       ENDIF.
       IF lv_replace_stale = abap_false.
+      IF ls_existing_log-vob_request_id <> ls_p-vob_request_id
+        OR ls_existing_log-company_code <> ls_p-company_code
+        OR ls_existing_log-payload_hash <> ls_p-confirmation_fingerprint.
+        rs_result-has_errors = abap_true.
+        rs_result-result = 'ERROR'.
+        APPEND VALUE #( type = 'E' text = 'This request already created a vendor with different approved data. Do not create again; correct the existing vendor directly in ECC.' ) TO rs_result-messages.
+        RETURN.
+      ENDIF.
       SELECT SINGLE lifnr FROM lfb1 WHERE lifnr = @lv_existing AND bukrs = @ls_p-company_code INTO @DATA(lv_existing_company).
       DATA(lv_existing_company_subrc) = sy-subrc.
       SELECT SINGLE lifnr FROM lfm1 WHERE lifnr = @lv_existing AND ekorg = @ls_p-purchasing-purchasing_org INTO @DATA(lv_existing_purchasing).
@@ -435,6 +475,9 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
     ENDIF.
     rs_result-result = 'CREATED'.
     ls_reqlog-request_id = ls_p-request_id.
+    ls_reqlog-vob_request_id = ls_p-vob_request_id.
+    ls_reqlog-company_code = ls_p-company_code.
+    ls_reqlog-payload_hash = ls_p-confirmation_fingerprint.
     ls_reqlog-lifnr      = rs_result-vendor_number.
     ls_reqlog-status     = 'CREATED'.
     ls_reqlog-created_by = sy-uname.
@@ -553,6 +596,148 @@ CLASS zcl_vob_vendor_service IMPLEMENTATION.
   METHOD read_vendor.
     SELECT SINGLE lifnr FROM lfa1 WHERE lifnr = @iv_lifnr INTO @rs_result-vendor_number.
     rs_result-result = COND #( WHEN sy-subrc = 0 THEN 'FOUND' ELSE 'NOT_FOUND' ).
+  ENDMETHOD.
+
+  METHOD confirmation_state.
+    rs_state-vendor_number = iv_lifnr.
+    rs_state-result = 'NOT_CONFIRMED'.
+    IF iv_lifnr IS INITIAL OR is_proof-request_id IS INITIAL
+      OR is_proof-request_number IS INITIAL OR is_proof-company_code IS INITIAL
+      OR is_proof-payload_sha256 IS INITIAL.
+      rs_state-has_errors = abap_true.
+      APPEND VALUE #( type = 'E' text = 'Vendor number and complete VOB confirmation proof are required.' ) TO rs_state-messages.
+      RETURN.
+    ENDIF.
+    SELECT SINGLE * FROM zvob_reqlog
+      WHERE request_id = @is_proof-request_number
+        AND vob_request_id = @is_proof-request_id
+        AND company_code = @is_proof-company_code
+        AND payload_hash = @is_proof-payload_sha256
+        AND lifnr = @iv_lifnr
+        AND status = 'CREATED'
+      INTO @DATA(ls_reqlog).
+    IF sy-subrc <> 0.
+      rs_state-has_errors = abap_true.
+      APPEND VALUE #( type = 'E' text = 'No matching created-vendor request log and payload fingerprint were found.' ) TO rs_state-messages.
+      RETURN.
+    ENDIF.
+    SELECT SINGLE confs FROM lfa1 WHERE lifnr = @iv_lifnr INTO @DATA(lv_central_status).
+    IF sy-subrc <> 0.
+      rs_state-has_errors = abap_true.
+      APPEND VALUE #( type = 'E' text = 'The vendor master record is missing in LFA1.' ) TO rs_state-messages.
+      RETURN.
+    ENDIF.
+    SELECT SINGLE confs FROM lfb1
+      WHERE lifnr = @iv_lifnr AND bukrs = @is_proof-company_code
+      INTO @DATA(lv_company_status).
+    IF sy-subrc <> 0.
+      rs_state-has_errors = abap_true.
+      APPEND VALUE #( type = 'E' text = 'The vendor company-code record is missing in LFB1.' ) TO rs_state-messages.
+      RETURN.
+    ENDIF.
+    " VERIFY IN DEV: CONFS initial = confirmed; '1' = pending and '2' = rejected on this ECC build.
+    rs_state-central_confirmed = xsdbool( lv_central_status IS INITIAL ).
+    rs_state-company_code_confirmed = xsdbool( lv_company_status IS INITIAL ).
+    rs_state-sensitive_changes_confirmed = xsdbool(
+      rs_state-central_confirmed = abap_true AND rs_state-company_code_confirmed = abap_true ).
+    IF rs_state-sensitive_changes_confirmed = abap_true.
+      rs_state-result = 'CONFIRMED'.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD confirm_vendor.
+    DATA lt_bdc_data TYPE STANDARD TABLE OF bdcdata WITH DEFAULT KEY.
+    DATA lt_bdc_messages TYPE STANDARD TABLE OF bdcmsgcoll WITH DEFAULT KEY.
+    DATA lv_creator TYPE syuname.
+    DATA lv_bdc_subrc TYPE sy-subrc.
+    DATA lv_message_text TYPE string.
+
+    DATA(ls_state) = confirmation_state( iv_lifnr = iv_lifnr is_proof = is_proof ).
+    rs_result-vendor_number = iv_lifnr.
+    IF ls_state-has_errors = abap_true.
+      rs_result-has_errors = abap_true.
+      rs_result-result = 'ERROR'.
+      rs_result-messages = ls_state-messages.
+      RETURN.
+    ENDIF.
+    IF ls_state-sensitive_changes_confirmed = abap_true.
+      rs_result-result = 'CONFIRMED'.
+      APPEND VALUE #( type = 'S' text = 'SAP standard confirmation was already completed and read back.' ) TO rs_result-messages.
+      RETURN.
+    ENDIF.
+
+    " The DEV SHDB recording ZVOB_FK08 captured this standard FK08 sequence.
+    " It must run under an SAP identity different from the vendor creator.
+    SELECT SINGLE created_by FROM zvob_reqlog
+      WHERE request_id = @is_proof-request_number
+        AND vob_request_id = @is_proof-request_id
+        AND company_code = @is_proof-company_code
+        AND payload_hash = @is_proof-payload_sha256
+        AND lifnr = @iv_lifnr
+        AND status = 'CREATED'
+      INTO @lv_creator.
+    IF sy-subrc <> 0 OR lv_creator IS INITIAL.
+      rs_result-has_errors = abap_true.
+      rs_result-result = 'ERROR'.
+      APPEND VALUE #( type = 'E' id = 'VOB' number = 'MAKER'
+        text = 'The SAP request log does not identify the vendor creator; independent confirmation was not attempted.' ) TO rs_result-messages.
+      RETURN.
+    ENDIF.
+    IF lv_creator = sy-uname.
+      rs_result-has_errors = abap_true.
+      rs_result-result = 'ERROR'.
+      APPEND VALUE #( type = 'E' id = 'VOB' number = 'DUALCTRL'
+        text = 'SAP confirmation must run under an authorized user different from the vendor creator.' ) TO rs_result-messages.
+      RETURN.
+    ENDIF.
+
+    " SAPMF02K/0505: select vendor and company code, then enter FK08.
+    APPEND VALUE #( program = 'SAPMF02K' dynpro = '0505' dynbegin = abap_true ) TO lt_bdc_data.
+    APPEND VALUE #( fnam = 'BDC_CURSOR' fval = 'RF02K-BUKRS' ) TO lt_bdc_data.
+    APPEND VALUE #( fnam = 'BDC_OKCODE' fval = '/00' ) TO lt_bdc_data.
+    APPEND VALUE #( fnam = 'RF02K-LIFNR' fval = iv_lifnr ) TO lt_bdc_data.
+    APPEND VALUE #( fnam = 'RF02K-BUKRS' fval = is_proof-company_code ) TO lt_bdc_data.
+
+    " SAPMF02K/0530: confirm the pending central sensitive changes and save.
+    " Company-code confirmation is only performed by standard SAP if this user is
+    " authorized and SAP presents that scope as pending; no status tables are edited.
+    APPEND VALUE #( program = 'SAPMF02K' dynpro = '0530' dynbegin = abap_true ) TO lt_bdc_data.
+    APPEND VALUE #( fnam = 'BDC_CURSOR' fval = 'RF02K-LIFNR' ) TO lt_bdc_data.
+    APPEND VALUE #( fnam = 'BDC_OKCODE' fval = '=CONF' ) TO lt_bdc_data.
+    APPEND VALUE #( program = 'SAPMF02K' dynpro = '0530' dynbegin = abap_true ) TO lt_bdc_data.
+    APPEND VALUE #( fnam = 'BDC_CURSOR' fval = 'RF02K-LIFNR' ) TO lt_bdc_data.
+    APPEND VALUE #( fnam = 'BDC_OKCODE' fval = '=UPDA' ) TO lt_bdc_data.
+
+    CALL TRANSACTION 'FK08' USING lt_bdc_data MODE 'N' UPDATE 'S' MESSAGES INTO lt_bdc_messages.
+    lv_bdc_subrc = sy-subrc.
+
+    " A transaction return code or success message is not proof. Re-read both scopes.
+    ls_state = confirmation_state( iv_lifnr = iv_lifnr is_proof = is_proof ).
+    IF ls_state-has_errors = abap_false AND ls_state-sensitive_changes_confirmed = abap_true.
+      rs_result-result = 'CONFIRMED'.
+      APPEND VALUE #( type = 'S' text = 'FK08 completed and SAP read-back confirms central and company-code status.' ) TO rs_result-messages.
+      RETURN.
+    ENDIF.
+
+    rs_result-has_errors = abap_true.
+    rs_result-result = 'ERROR'.
+    LOOP AT lt_bdc_messages INTO DATA(ls_bdc_message).
+      CLEAR lv_message_text.
+      MESSAGE ID ls_bdc_message-msgid TYPE ls_bdc_message-msgtyp
+        NUMBER ls_bdc_message-msgnr
+        WITH ls_bdc_message-msgv1 ls_bdc_message-msgv2
+             ls_bdc_message-msgv3 ls_bdc_message-msgv4
+        INTO lv_message_text.
+      APPEND VALUE #( type = ls_bdc_message-msgtyp id = ls_bdc_message-msgid
+        number = ls_bdc_message-msgnr text = lv_message_text ) TO rs_result-messages.
+    ENDLOOP.
+    IF ls_state-messages IS NOT INITIAL.
+      APPEND LINES OF ls_state-messages TO rs_result-messages.
+    ENDIF.
+    IF rs_result-messages IS INITIAL OR lv_bdc_subrc <> 0.
+      APPEND VALUE #( type = 'E' id = 'VOB' number = 'FK08'
+        text = |FK08 did not confirm both sensitive-change scopes (return code { lv_bdc_subrc }). SAP read-back remains authoritative.| ) TO rs_result-messages.
+    ENDIF.
   ENDMETHOD.
 
   METHOD add_attachment.

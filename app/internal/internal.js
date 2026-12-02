@@ -9,7 +9,7 @@
   const STEP_ICON = { REQUESTER: UI.icon('userCheck'), PURCHASING: UI.icon('cart'), PROCUREMENT: UI.icon('clipboard'), BANK_CHECK: UI.icon('phone'), FINANCE: UI.icon('euro') }
   const I = UI.icon
   const bubble = (name, tone = '') => html`<span class="icon-bubble ${tone}">${I(name)}</span>`
-  const EVENT_ICON = { INVITED: '✉️', VENDOR_STARTED: '✍️', VENDOR_SIGNED_IN: '🔑', SUBMITTED: '📨', CHECKS_RUN: '🔎', APPROVED: '✅', SENT_BACK: '↩️', REJECTED: '⛔', BANK_CALLBACK: '📞', SAP_SIMULATED: '🧪', CREATED: '🎉', SAP_ERROR: '🚨', SAP_RETRY: '🔁', ATTACHED: '📎', DOCUMENT_UPLOADED: '📄', EXPIRED: '⌛', CANCELLED: '🗑️', REMINDER: '⏰', ESCALATED: '📣', BANK_DATA_VIEWED: '👁️', FINANCE_DATA: '🧮', TAX_DATA_CHANGED: '🧾', DUPLICATE_JUSTIFIED: '📝', INVITE_RESENT: '🔁', DOCUMENT_VIEWED: '👁️', PDF_DOWNLOADED: '🧾' }
+  const EVENT_ICON = { INVITED: '✉️', VENDOR_STARTED: '✍️', VENDOR_SIGNED_IN: '🔑', SUBMITTED: '📨', CHECKS_RUN: '🔎', APPROVED: '✅', SENT_BACK: '↩️', REJECTED: '⛔', BANK_CALLBACK: '📞', SAP_SIMULATED: '🧪', CREATED: '🎉', SAP_ERROR: '🚨', SAP_RETRY: '🔁', SAP_VENDOR_CREATED: '🧾', SAP_SENSITIVE_CONFIRMED: '✅', SAP_CONFIRMATION_RETRY: '🔁', SAP_CONFIRMATION_ERROR: '⚠️', ATTACHED: '📎', DOCUMENT_UPLOADED: '📄', EXPIRED: '⌛', CANCELLED: '🗑️', REMINDER: '⏰', ESCALATED: '📣', BANK_DATA_VIEWED: '👁️', FINANCE_DATA: '🧮', TAX_DATA_CHANGED: '🧾', DUPLICATE_JUSTIFIED: '📝', INVITE_RESENT: '🔁', DOCUMENT_VIEWED: '👁️', PDF_DOWNLOADED: '🧾' }
   const chip = (tone, label) => html`<span class="chip tone-${tone}">${label}</span>`
   const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
   const has = r => ME.roles.includes(r)
@@ -116,7 +116,7 @@
         <span class="eyebrow">${I('sparkles')} ${new Date().toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long' })} · ${ME.roleLabels.join(' · ')}</span>
         <h1>${greet()}, ${first}</h1>
         <p style="font-size:1.08rem">${c.waitingForMe ? html`You have <b>${c.waitingForMe}</b> request${c.waitingForMe > 1 ? 's' : ''} waiting for you.` : 'Nothing is waiting for you right now. Nice work!'} ${has('VOB_Requester') ? 'Need a new supplier? Invite them in under a minute.' : ''}</p>
-        ${has('VOB_Requester') ? html`<button class="btn btn-lg btn-white" style="margin-top:6px" id="heroInvite">${I('plus')} Invite a vendor</button>` : ''}
+        ${has('VOB_Requester') ? html`<button class="btn btn-lg btn-white" style="margin-top:6px" id="heroInvite">${I('plus')} Invite a vendor</button>${DEV ? html`<button class="btn btn-line" style="margin:6px" id="guidedTest">🧭 Run a guided business test</button>` : ''}` : ''}
       </div></section>
       <div class="wrap fade-in">
         <div class="grid g5">
@@ -146,6 +146,7 @@
         </div>
       </div>`
     if ($('#heroInvite')) $('#heroInvite').onclick = inviteDialog
+    if ($('#guidedTest')) $('#guidedTest').onclick = () => { localStorage.setItem('vob_guided_test', '1'); inviteDialog({ guided: true }) }
   }
 
   function rowCard (r) {
@@ -207,6 +208,8 @@
     const dup = d.duplicates
     const sapMatches = dup?.sap?.matches || [], openMatches = dup?.open || []
     const sim = d.simulation, sapErr = r.status === 'SAP_ERROR' ? d.sap : null
+    const confirmationErr = r.status === 'CONFIRMATION_ERROR' ? d.sapConfirmation : null
+    const guided = DEV && localStorage.getItem('vob_guided_test') === '1'
     const lastBank = d.bankChecks.find(b => b.round === r.round)
 
     app.innerHTML = html`
@@ -228,13 +231,16 @@
         <div class="card" style="margin-bottom:16px"><div class="track" tabindex="0" role="region" aria-label="Onboarding progress">
           <div class="st ${r.round > 0 ? 'done' : ['INVITED', 'IN_PROGRESS', 'RETURNED'].includes(r.status) ? 'current' : ''}"><div class="b">${r.round > 0 && r.status !== 'RETURNED' ? '✓' : '✍️'}</div><div class="l">Vendor</div><div class="s">${r.submittedAt ? 'Submitted ' + fmtDate(r.submittedAt) : r.status === 'INVITED' ? 'Invited' : r.status === 'RETURNED' ? 'Making changes' : 'Filling in'}</div></div>
           ${d.steps.map(s => html`<div class="st ${s.state}"><div class="b">${s.state === 'done' ? '✓' : STEP_ICON[s.code]}</div><div class="l">${s.short}</div><div class="s">${s.by ? html`${s.by}<br>${fmtDate(s.at)}` : s.state === 'current' ? 'Now' : ''}</div></div>`)}
-          <div class="st ${r.status === 'CREATED' ? 'done' : ['CREATING', 'SAP_ERROR'].includes(r.status) ? 'current' : ''}"><div class="b">${r.status === 'CREATED' ? '✓' : r.status === 'SAP_ERROR' ? '🚨' : '⚙️'}</div><div class="l">SAP</div><div class="s">${r.sapVendorNumber || (r.status === 'SAP_ERROR' ? 'Error' : r.status === 'CREATING' ? 'Creating…' : '')}</div></div>
+          <div class="st ${r.status === 'CREATED' ? 'done' : ['CREATING', 'SAP_ERROR', 'CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(r.status) ? 'current' : ''}"><div class="b">${r.status === 'CREATED' ? '✓' : ['SAP_ERROR', 'CONFIRMATION_ERROR'].includes(r.status) ? '🚨' : '⚙️'}</div><div class="l">SAP</div><div class="s">${r.sapVendorNumber || (['SAP_ERROR', 'CONFIRMATION_ERROR'].includes(r.status) ? 'Error' : ['CREATING', 'CONFIRMATION_PENDING'].includes(r.status) ? 'Processing…' : '')}</div></div>
         </div></div>
 
         <div class="stack" id="banners">
+          ${guided ? html`<div class="guided-note"><div class="row between"><b>🧭 Guided business test · staff step</b><button class="btn btn-sm btn-line" id="endGuidedTest">End guide</button></div><p style="margin:6px 0 0">${r.currentStep ? `Switch to the ${r.currentStep.label} persona, review the request, then use the highlighted action. The persona switcher is at the top right.` : r.status === 'CREATING' || r.status === 'CONFIRMATION_PENDING' ? 'The mock SAP transfer is running. Wait for the request to finish before continuing.' : r.status === 'CREATED' ? `Complete: vendor ${r.sapVendorNumber} is recorded as ready in the mock SAP journey. Check the approval and SAP confirmation events in the timeline.` : r.status === 'SAP_ERROR' || r.status === 'CONFIRMATION_ERROR' ? 'This recovery scenario needs an administrator. The vendor number and status tell you whether creation or confirmation needs attention.' : 'Use the request status and timeline to follow the next business step.'}</p></div>` : ''}
           <div class="card flat"><b>Route: ${d.route.summary}</b><div class="small muted">${d.route.name} · ${d.route.bankCheckMode === 'IN_FINANCE' ? 'Bank call-back inside Finance' : 'Separate bank verification'}. ${d.route.saved ? 'Saved at submission; configuration changes do not alter this request.' : 'Preview only; the matching route is saved when the vendor submits.'}</div></div>
           <div class="next-step"><b>What happens next</b><p>${d.nextAction}</p><a href="/how-it-works.html?request=${id}">See this route and usual times →</a></div>
           ${r.status === 'CREATING' ? html`<div class="banner info"><span class="i">⚙️</span><div>Creating the vendor in SAP… this page refreshes by itself.</div></div>` : ''}
+          ${r.status === 'CONFIRMATION_PENDING' ? html`<div class="banner warn"><span class="i">🔐</span><div><b>Vendor ${r.sapVendorNumber} exists in SAP; final confirmation is pending.</b> The request will not be reported as ready until the separately authenticated standard SAP confirmation succeeds and is read back.</div></div>` : ''}
+          ${confirmationErr ? html`<div class="banner bad"><span class="i">⚠️</span><div><b>Vendor ${r.sapVendorNumber} exists, but SAP confirmation is unconfirmed.</b> ${confirmationErr.plain || 'An administrator can retry confirmation only; vendor creation will not run again.'}<details class="small"><summary>Technical details</summary><pre class="mono small" style="white-space:pre-wrap">${JSON.stringify(confirmationErr.messages || [], null, 2)}</pre></details></div></div>` : ''}
           ${sapErr ? html`<div class="banner bad"><span class="i">🚨</span><div><b>SAP could not create this vendor.</b> ${sapErr.plain}<details class="small"><summary>Technical details</summary><pre class="mono small" style="white-space:pre-wrap">${JSON.stringify(sapErr.messages, null, 2)}</pre></details></div></div>` : ''}
           ${a.why && r.currentStep ? html`<div class="banner info"><span class="i">🔒</span><div>${a.why}</div></div>` : ''}
           ${sapMatches.length ? html`<div class="banner ${r.duplicateBlocking && !r.duplicateJustification ? 'bad' : 'warn'}"><span class="i">👯</span><div><b>Possible duplicate in SAP:</b> ${sapMatches.map(m => `${m.name} (${m.vendorNumber}, ${m.city}) matched on ${m.matchedOn.join(' + ')}`).join('; ')}.${r.duplicateJustification ? html`<div class="small">Justified: “${r.duplicateJustification}”</div>` : r.duplicateBlocking ? ' Final approval is blocked until someone records why a new vendor is needed, or the request is cancelled so the existing vendor can be extended instead.' : ''}</div></div>` : ''}
@@ -286,12 +292,17 @@
           ${a.reject ? html`<button class="btn btn-bad" id="reject">Reject</button>` : ''}
           ${a.adminReject ? html`<button class="btn btn-bad" id="adminReject">Reject</button>` : ''}
           ${a.sendBack ? html`<button class="btn btn-warn" id="sendBack">↩️ Send back to vendor</button>` : ''}
-          ${a.retry ? html`<button class="btn btn-primary" id="retry">${r.status === 'CREATED' ? 'Recheck SAP vendor' : '🔁 Check & reprocess in SAP'}</button>` : ''}
+          ${a.retry ? html`<button class="btn btn-primary" id="retry">${r.status === 'CREATED' ? 'Recheck SAP vendor' : ['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(r.status) ? '🔁 Retry SAP confirmation only' : '🔁 Check & reprocess in SAP'}</button>` : ''}
           ${a.approve || a.approveBlocker ? html`<button class="btn btn-ok btn-lg" id="approve" ${a.approve ? '' : raw('disabled')} title="${a.approveBlocker || ''}">✓ Approve${r.currentStep?.code === 'FINANCE' ? ' & create in SAP' : ''}</button>` : ''}
         </div>${a.approveBlocker ? html`<div class="small" style="text-align:right;color:var(--warn);font-weight:600;margin-top:6px">${a.approveBlocker}</div>` : ''}</div>` : ''}
       </div>`
 
     const reload = (o = {}) => detail(id, { keep: true, ...o })
+    if (guided) {
+      $('#endGuidedTest')?.addEventListener('click', () => { localStorage.removeItem('vob_guided_test'); reload() })
+      const focus = r.currentStep?.code === 'BANK_CHECK' ? '#bSave' : r.currentStep ? '#approve' : ['SAP_ERROR', 'CONFIRMATION_ERROR', 'CONFIRMATION_PENDING', 'CREATED'].includes(r.status) ? '#retry' : null
+      if (focus) $(focus)?.classList.add('guide-focus')
+    }
     const post = async (path, body, msg) => { try { const out = await api(`/api/internal/requests/${id}/${path}`, { method: 'POST', body }); if (msg) toast(msg, 'ok'); return out } catch (e) { errMsg(e); throw e } }
     if ($('#saveVendorTax')) $('#saveVendorTax').onclick = async () => {
       const input = $('#approverVat')
@@ -338,7 +349,10 @@
     if ($('#retry')) $('#retry').onclick = async () => { await post('retry', { createMissingBank: $('#fCreateBank') ? $('#fCreateBank').checked : undefined }, 'Retrying in SAP…'); reload() }
     wireBank(id, reload)
     wireFinance(id, reload)
-    if (r.status === 'CREATING') setTimeout(() => { if (location.hash.includes(id)) reload().then(() => { if ($('.chip.tone-success')) confetti() }) }, 1500)
+    if (r.status === 'CREATING' || r.status === 'CONFIRMATION_PENDING') setTimeout(() => { if (location.hash.includes(id)) reload().then(() => {
+      const key = `vob-created-confetti-${id}`
+      if (r.status === 'CREATING' && document.querySelector('.chip.tone-success') && !sessionStorage.getItem(key)) { sessionStorage.setItem(key, '1'); confetti(90) }
+    }) }, 1500)
   }
 
   function bankPanel (d, last) {
@@ -461,11 +475,11 @@
 
   function devLinkModal (link) {
     const full = new URL(link, location.origin).href
-    modal(html`<h2>✉️ Invite sent</h2><p>In demo mode no real email goes out. You can open the vendor's view directly, or find the email in the test mailbox.</p><input readonly aria-label="Demo vendor invitation link" value="${full}"><div class="row" style="margin-top:14px"><a class="btn btn-line" href="#/mailbox" data-close>Open test mailbox</a><span class="spacer"></span><a class="btn btn-primary" href="${full}" target="_blank" rel="noopener">Open as the vendor →</a></div>`)
+    modal(html`<h2>✉️ Invite sent</h2><p>In demo mode no real email goes out. You can open the vendor's view directly, or find the email in the test mailbox.</p>${localStorage.getItem('vob_guided_test') === '1' ? html`<div class="guided-note"><b>Guided test · vendor step</b><br>Open the vendor view, request the one-time code from the test mailbox, then use “Fill the whole form for me”. Review the synthetic documents and submit.</div>` : ''}<input readonly aria-label="Demo vendor invitation link" value="${full}"><div class="row" style="margin-top:14px"><a class="btn btn-line" href="#/mailbox" data-close>Open test mailbox</a><span class="spacer"></span><a class="btn btn-primary ${localStorage.getItem('vob_guided_test') === '1' ? 'guide-focus' : ''}" href="${full}" target="_blank" rel="noopener">Open as the vendor →</a><button class="btn btn-line" type="button" data-close>Close</button></div>`)
   }
 
   // ---------------------------------------------------------------- invite wizard
-  async function inviteDialog () {
+  async function inviteDialog ({ guided = false } = {}) {
     let cfg
     try { cfg = await api('/api/internal/config') } catch (e) { return errMsg(e) }
     let sapLookups
@@ -483,6 +497,7 @@
     const st = { accountType: null, paymentTerms: (terms.find(t => t.isDefault) || terms[0]).code, country: 'IE', currency: 'EUR', companyCode: selectableCodes[0].code }
     const m = modal(html`<div class="row between"><h2 style="margin:0">＋ Invite a vendor</h2><button class="btn btn-line btn-sm" data-close>✕</button></div>
       <p class="muted small">The vendor gets a secure link to fill in their own details. You'll review them when they're done.</p>
+      ${guided ? html`<div class="guided-note"><b>Step 1 of the guided test</b><br>Sample details are generated locally with a unique company name and an <code>@example.test</code> address. Choose a supplier type, then send the invitation.</div>` : ''}
       <div class="form-grid">
         <div class="field" style="grid-column:1/-1"><label for="iCo">Company name</label><input id="iCo" placeholder="e.g. Acme Test Supplies Ltd"></div>
         <div class="field"><label for="iName">Contact name</label><input id="iName" placeholder="Who fills in the form?"></div>
@@ -496,7 +511,7 @@
         <span class="hint">Not sure? Materials only → Material Supplier. Labour only, under Jones supervision → Supply of Personnel. Goods and labour with their own spec and quality → Fully Contracted out.</span></div>
       <div class="field"><label>Payment terms (set by Jones)</label><div class="seg" id="iTerms">${terms.map(t => html`<button type="button" data-t="${t.code}" class="${t.code === st.paymentTerms ? 'on' : ''}">${t.label}</button>`)}</div></div>
       <div class="field"><label for="iWhy">Why do we need them? (project or purpose)</label><input id="iWhy" placeholder="e.g. Pipework for the Cork pharma site"></div>
-      ${DEV ? html`<button class="btn btn-line" id="fillInvite" type="button">✨ Fill for me</button>` : ''}
+      ${DEV ? html`<button class="btn btn-line ${guided ? 'guide-focus' : ''}" id="fillInvite" type="button">✨ Generate synthetic test data</button>` : ''}
       <div id="iErr"></div>
       <div class="row"><span class="spacer"></span><button class="btn btn-line" data-close>Cancel</button><button class="btn btn-primary btn-lg" id="iGo">Send invite ✉️</button></div>`, { wide: true })
     $$('[data-at]', m.el).forEach(b => { b.onclick = () => { st.accountType = b.dataset.at; $$('[data-at]', m.el).forEach(x => x.classList.toggle('on', x === b)) } })
@@ -509,6 +524,7 @@
         $('[data-at="YBIV"]', m.el).click()
       } catch (e) { errMsg(e) }
     }
+    if (guided) $('#fillInvite')?.click()
     $('#iGo', m.el).onclick = async () => {
       const body = { companyName: $('#iCo', m.el).value, vendorContactName: $('#iName', m.el).value, vendorEmail: $('#iEmail', m.el).value, country: $('#iCountry', m.el).value, currency: $('#iCur', m.el).value, companyCode: $('#iCompanyCode', m.el).value, accountType: st.accountType, paymentTerms: st.paymentTerms, businessReason: $('#iWhy', m.el).value }
       $('#iGo', m.el).disabled = true
@@ -558,7 +574,13 @@
         <div class="stack">
           <div class="card"><h3>💳 Payment terms</h3><table class="table"><thead><tr><th>Code</th><th>SAP key</th></tr></thead><tbody>${cfg.paymentTerms.map(t => html`<tr><td>${t.label}</td><td><input data-pt="${t.code}" aria-label="SAP payment key for ${t.label}" value="${t.sapKey}" style="width:90px;padding:6px 8px"></td></tr>`)}</tbody></table><button class="btn btn-sm btn-ghost" id="savePt" style="margin-top:8px">Save SAP keys</button></div>
           <div class="card"><h3>🏷️ Account types</h3><table class="table"><thead><tr><th>Group</th><th>Recon. account</th></tr></thead><tbody>${cfg.accountTypes.map(a => html`<tr><td><b>${a.code}</b> ${a.label}</td><td><input data-at="${a.code}" aria-label="Reconciliation account for ${a.label}" value="${a.reconAccount || ''}" style="width:130px;padding:6px 8px"></td></tr>`)}</tbody></table><button class="btn btn-sm btn-ghost" id="saveAt" style="margin-top:8px">Save accounts</button></div>
-          <div class="card"><h3>📎 Document types</h3>${cfg.docTypes.map(d => html`<div class="small" style="margin-bottom:6px"><b>${d.label}</b> · required for <span class="pill">${d.requiredFor}</span>${d.countries ? html` · <span class="pill">${d.countries}</span>` : ''}${d.needsValidUntil ? ' · has expiry date' : ''}</div>`)}</div>
+          <div class="card"><h3>📎 Document requirements</h3><p class="small muted">Choose which supplier types must provide each document, where it applies, and whether an expiry date is required. Changes apply to new invitations; existing requests keep their saved requirements.</p>${cfg.docTypes.map(d => {
+            const requiredCodes = String(d.requiredFor || 'NONE').split(',').map(x => x.trim())
+            const countries = String(d.countries || '').split(',').map(x => x.trim()).filter(Boolean)
+            const allTypes = requiredCodes.includes('ALL')
+            const allCountries = countries.length === 0
+            return html`<div class="card" style="padding:12px;margin:10px 0"><div class="row between" style="gap:12px"><div><b>${d.label}</b><div class="small muted">${d.help}</div></div><button class="btn btn-sm btn-primary" type="button" data-doc-save="${d.code}">Save requirements</button></div><div class="grid g3" style="margin-top:12px"><div><b class="small">Mandatory for</b><label class="check small"><input type="checkbox" data-doc-all="${d.code}" ${allTypes ? raw('checked') : ''}> All supplier types</label>${cfg.accountTypes.map(a => html`<label class="check small"><input type="checkbox" data-doc-type="${d.code}" value="${a.code}" ${allTypes || requiredCodes.includes(a.code) || (requiredCodes.includes('SUB') && a.subcontractor) ? raw('checked') : ''}> ${a.label} (${a.code})</label>`)}</div><div><b class="small">Show for countries</b><label class="check small"><input type="checkbox" data-doc-all-countries="${d.code}" ${allCountries ? raw('checked') : ''}> All countries</label>${cfg.countries.map(c => html`<label class="check small"><input type="checkbox" data-doc-country="${d.code}" value="${c.code}" ${allCountries || countries.includes(c.code) ? raw('checked') : ''}> ${c.name} (${c.code})</label>`)}</div><div><b class="small">Expiry</b><label class="check small"><input type="checkbox" data-doc-expiry="${d.code}" ${d.needsValidUntil ? raw('checked') : ''}> Ask for valid-until date</label></div></div></div>`
+          })}</div>
           <div class="card"><h3>📇 Approver directory</h3><p class="small muted">Who receives approval, reminder and SAP-error emails. Add a replacement before removing the last person for a role.</p><div id="dir" class="small muted">Loading…</div><form id="dirForm" class="stack" style="margin-top:14px"><div class="grid g3"><label class="field"><span>Role</span><select id="dirRole"><option value="VOB_PurchasingManager">Purchasing</option><option value="VOB_ProcurementApprover">Procurement</option><option value="VOB_BankVerifier">Bank Check</option><option value="VOB_FinancialController">Finance</option><option value="VOB_MasterDataAdmin">Admin</option></select></label><label class="field"><span>Name</span><input id="dirName" maxlength="120" required autocomplete="name"></label><label class="field"><span>Email</span><input id="dirEmail" type="email" maxlength="255" required autocomplete="email"></label></div><button class="btn btn-sm btn-primary" type="submit">Add or update recipient</button><div id="dirErr" class="small" aria-live="polite"></div></form></div>
         </div></div>`
       $('#mailMode').value = mailState.mode
@@ -593,6 +615,26 @@
       $$('[data-set]').forEach(b => { b.onclick = async () => { try { await api('/api/internal/admin/config/Settings', { method: 'PUT', body: { name: b.dataset.set, value: $('#s_' + b.dataset.set).value } }); toast('Saved ✓', 'ok') } catch (e) { errMsg(e) } } })
       $('#savePt').onclick = async () => { try { for (const i of $$('[data-pt]')) await api('/api/internal/admin/config/PaymentTerms', { method: 'PUT', body: { code: i.dataset.pt, sapKey: i.value } }); toast('Saved ✓', 'ok') } catch (e) { errMsg(e) } }
       $('#saveAt').onclick = async () => { try { for (const i of $$('input[data-at]')) await api('/api/internal/admin/config/AccountTypes', { method: 'PUT', body: { code: i.dataset.at, reconAccount: i.value } }); toast('Saved ✓', 'ok') } catch (e) { errMsg(e) } }
+      $$('[data-doc-all]').forEach(input => { input.onchange = () => { $$(`[data-doc-type="${input.dataset.docAll}"]`).forEach(x => { x.checked = input.checked }) } })
+      $$('[data-doc-type]').forEach(input => { input.onchange = () => { const all = $(`[data-doc-all="${input.dataset.docType}"]`); if (!input.checked) all.checked = false } })
+      $$('[data-doc-all-countries]').forEach(input => { input.onchange = () => { $$(`[data-doc-country="${input.dataset.docAllCountries}"]`).forEach(x => { x.checked = input.checked }) } })
+      $$('[data-doc-country]').forEach(input => { input.onchange = () => { const all = $(`[data-doc-all-countries="${input.dataset.docCountry}"]`); if (!input.checked) all.checked = false } })
+      $$('[data-doc-save]').forEach(button => { button.onclick = async () => {
+        const code = button.dataset.docSave
+        const selectedTypes = $$(`[data-doc-type="${code}"]`).filter(x => x.checked).map(x => x.value)
+        const selectedCountries = $$(`[data-doc-country="${code}"]`).filter(x => x.checked).map(x => x.value)
+        const allTypes = $(`[data-doc-all="${code}"]`).checked || selectedTypes.length === cfg.accountTypes.length
+        const allCountries = $(`[data-doc-all-countries="${code}"]`).checked || selectedCountries.length === cfg.countries.length
+        const subcontractors = cfg.accountTypes.filter(a => a.subcontractor).map(a => a.code)
+        let requiredFor = 'NONE'
+        if (allTypes) requiredFor = 'ALL'
+        else if (selectedTypes.length) requiredFor = subcontractors.length && subcontractors.every(x => selectedTypes.includes(x)) && selectedTypes.length === subcontractors.length ? 'SUB' : selectedTypes.join(',')
+        try {
+          button.disabled = true
+          await api('/api/internal/admin/config/DocumentTypes', { method: 'PUT', body: { code, requiredFor, countries: allCountries ? '' : selectedCountries.join(','), needsValidUntil: $(`[data-doc-expiry="${code}"]`).checked } })
+          toast('Document requirements saved ✓', 'ok')
+        } catch (e) { errMsg(e) } finally { button.disabled = false }
+      } })
       const roleNames = { VOB_PurchasingManager: 'Purchasing', VOB_ProcurementApprover: 'Procurement', VOB_BankVerifier: 'Bank Check', VOB_FinancialController: 'Finance', VOB_MasterDataAdmin: 'Admin' }
       const renderDirectory = async () => {
         const rows = await api('/api/internal/admin/role-directory')

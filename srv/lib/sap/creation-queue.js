@@ -20,8 +20,12 @@ async function drain () {
     try {
       const R = require('../requests')
       let request = await cds.tx(() => SELECT.one.from(R.E.R).columns('status').where({ ID: job.requestId }))
-      if (request?.status !== 'CREATED') {
+      if (request?.status === 'CREATING') {
         await R.createInSap(job.requestId, { attempt: job.attempts + 1 })
+        request = await cds.tx(() => SELECT.one.from(R.E.R).columns('status').where({ ID: job.requestId }))
+      }
+      if (['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(request?.status)) {
+        await R.confirmInSap(job.requestId, { attempt: job.attempts + 1 })
         request = await cds.tx(() => SELECT.one.from(R.E.R).columns('status').where({ ID: job.requestId }))
       }
       if (request?.status === 'CREATED') await R.sendCreatedNotifications(job.requestId)
@@ -29,7 +33,7 @@ async function drain () {
     } catch (e) {
       const attempts = job.attempts + 1
       const delays = cds.env.requires?.vob?.retryDelays || [0, 2000, 5000]
-      const request = await cds.tx(() => SELECT.one.from('jones.vob.VendorRequests').columns('status').where({ ID: job.requestId }))
+      const request = await cds.tx(() => SELECT.one.from('jones.vob.VendorRequests').columns('status', 'sapMessagesJson').where({ ID: job.requestId }))
       if (request?.status === 'CREATED') {
         if (attempts >= delays.length) {
           await cds.tx(async () => {
@@ -40,10 +44,37 @@ async function drain () {
         } else {
           await cds.tx(() => UPDATE(JOBS).set({ state: 'READY', nextAttemptAt: new Date(Date.now() + delays[attempts]).toISOString(), owner: null, leaseUntil: null, lastError: String(e.message).slice(0, 500) }).where({ requestId: job.requestId, owner }))
         }
+      } else if (['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(request?.status)) {
+        if (attempts >= delays.length) {
+          await cds.tx(async () => {
+            const U = require('../util')
+            await UPDATE('jones.vob.VendorRequests').set({ status: 'CONFIRMATION_ERROR', sapConfirmationJson: JSON.stringify({ kind: e.kind || 'UNKNOWN', plain: 'SAP created the vendor, but its sensitive fields are not confirmed. Retry confirmation only; do not recreate the vendor.' }) }).where({ ID: job.requestId, status: { in: ['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'] } })
+            await U.audit(job.requestId, U.SYSTEM, 'SAP_CONFIRMATION_ERROR', 'Vendor exists in SAP, but its initial sensitive-field confirmation failed. The vendor number is retained; retry will not create another vendor.')
+            await UPDATE(JOBS).set({ state: 'FAILED', lastError: String(e.message).slice(0, 500), owner: null, leaseUntil: null }).where({ requestId: job.requestId, owner })
+          })
+        } else {
+          await cds.tx(() => UPDATE(JOBS).set({ state: 'READY', nextAttemptAt: new Date(Date.now() + delays[attempts]).toISOString(), owner: null, leaseUntil: null, lastError: String(e.message).slice(0, 500) }).where({ requestId: job.requestId, owner }))
+        }
+      } else if (request?.status === 'SAP_ERROR') {
+        // createInSap may already have persisted the authoritative SAP field
+        // messages before a later operation (for example, admin notification)
+        // throws. Never replace those diagnostics with an empty queue error.
+        await cds.tx(async () => {
+          const U = require('../util')
+          const saved = U.parseJson(request.sapMessagesJson, null)
+          const hasDiagnostics = Array.isArray(saved?.messages) && saved.messages.length > 0
+          if (!hasDiagnostics) {
+            const messages = [{ type: 'E', id: 'VOB', number: 'WORKER', text: 'The SAP worker stopped unexpectedly after retries. Check the CAP application log using this request ID before retrying.' }]
+            await UPDATE('jones.vob.VendorRequests').set({ sapMessagesJson: JSON.stringify({ kind: 'WORKER', plain: 'SAP processing could not complete. An administrator can retry this request after checking the application log.', messages }) }).where({ ID: job.requestId, status: 'SAP_ERROR' })
+          }
+          await U.audit(job.requestId, U.SYSTEM, 'SAP_CREATION_WORKER_ERROR', 'SAP error details were preserved after a later queue operation failed.')
+          await UPDATE(JOBS).set({ state: 'FAILED', lastError: String(e.message).slice(0, 500), owner: null, leaseUntil: null }).where({ requestId: job.requestId, owner })
+        })
       } else if (attempts >= delays.length) {
         await cds.tx(async () => {
           const R = require('../requests'), U = require('../util')
-          await UPDATE(R.E.R).set({ status: 'SAP_ERROR', sapMessagesJson: JSON.stringify({ plain: 'SAP processing could not complete. An administrator can retry this request.', messages: [] }) }).where({ ID: job.requestId, status: 'CREATING' })
+          const messages = [{ type: 'E', id: 'VOB', number: 'WORKER', text: 'The SAP worker stopped unexpectedly after retries. Check the CAP application log using this request ID before retrying.' }]
+          await UPDATE(R.E.R).set({ status: 'SAP_ERROR', sapMessagesJson: JSON.stringify({ kind: 'WORKER', plain: 'SAP processing could not complete. An administrator can retry this request after checking the application log.', messages }) }).where({ ID: job.requestId, status: 'CREATING' })
           await U.audit(job.requestId, U.SYSTEM, 'SAP_ERROR', 'Persistent creation job exhausted retries; administrator retry required.')
           await UPDATE(JOBS).set({ state: 'FAILED', lastError: String(e.message).slice(0, 500), owner: null, leaseUntil: null }).where({ requestId: job.requestId, owner })
         })

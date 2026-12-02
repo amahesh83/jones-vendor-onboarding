@@ -286,6 +286,26 @@ router.put('/admin/config/:table', handle(async req => {
     if (row.value === 'test' && !require('../lib/mail').testMailboxAllowed()) fail(403, 'TEST_MAILBOX_DISABLED', 'The test mailbox is disabled for this deployment.')
   }
   if (req.params.table === 'Settings' && row.name === 'privacyNoticeUrl' && row.value && !/^https:\/\/[^\s"'<>]+$/.test(String(row.value))) fail(422, 'INVALID', 'The privacy notice link must start with https:// (or be empty).')
+  if (req.params.table === 'DocumentTypes') {
+    if ('needsValidUntil' in row && typeof row.needsValidUntil !== 'boolean') fail(422, 'INVALID', 'Choose whether this document needs a valid-until date.')
+    if ('requiredFor' in row) {
+      const allowed = new Set(['ALL', 'NONE', 'SUB'])
+      const accountTypes = await SELECT.from('jones.vob.AccountTypes').columns('code')
+      for (const code of accountTypes.map(x => x.code)) allowed.add(code)
+      const selected = String(row.requiredFor || 'NONE').split(',').map(x => x.trim()).filter(Boolean)
+      if (!selected.length || new Set(selected).size !== selected.length || selected.some(x => !allowed.has(x)) || (selected.length > 1 && selected.some(x => ['ALL', 'NONE', 'SUB'].includes(x)))) {
+        fail(422, 'INVALID', 'Select All supplier types, no supplier types, Sub-contractors, or valid supplier-type codes.')
+      }
+      row.requiredFor = selected.join(',')
+    }
+    if ('countries' in row) {
+      const countries = await SELECT.from('jones.vob.Countries').columns('code')
+      const allowed = new Set(countries.map(x => x.code))
+      const selected = String(row.countries || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean)
+      if (new Set(selected).size !== selected.length || selected.some(x => !allowed.has(x))) fail(422, 'INVALID', 'Choose countries from the configured country list, or leave blank for all countries.')
+      row.countries = selected.join(',')
+    }
+  }
   const where = Object.fromEntries(def.key.map(k => [k, row[k]]))
   if (def.key.some(k => !String(row[k] ?? '').trim())) fail(422, 'INVALID', 'Key fields are required.')
   const set = Object.fromEntries(def.fields.filter(f => f in row).map(f => [f, row[f]]))

@@ -105,7 +105,8 @@ describe('vendor onboarding journey', () => {
     const full = (await GET(`/api/internal/requests/${id}?reveal=bank`, as('fiona'))).data
     assert.equal(full.data.iban, 'IE29AIBK93115212345678')
     await fails(GET(`/api/internal/requests/${id}?reveal=bank`, as('rachel')), 403)
-    await POST(`/api/internal/requests/${id}/finance`, { whtType: 'RC', whtCode: 'R2', paymentMethods: 'T', financePaymentTerm: 'NT60', purchasingPaymentTerm: 'NT60', sortKey: '001', checkDoubleInvoice: true, purchasingOrg: '0002' }, as('fiona'))
+    // A stale client value must never override the owner-mandated 0002.
+    await POST(`/api/internal/requests/${id}/finance`, { whtType: 'RC', whtCode: 'R2', paymentMethods: 'T', financePaymentTerm: 'NT60', purchasingPaymentTerm: 'NT60', sortKey: '001', checkDoubleInvoice: true, purchasingOrg: '1000' }, as('fiona'))
     await fails(POST(`/api/internal/requests/${id}/finance`, { paymentMethods: 'X' }, as('fiona')), 422, /payment method.*not configured/i)
     await fails(POST(`/api/internal/requests/${id}/finance`, { financePaymentTerm: 'Z060' }, as('fiona')), 422, /not present in SAP table T052/i)
     await fails(POST(`/api/internal/requests/${id}/finance`, { sortKey: '999' }, as('fiona')), 422, /sort key.*not found in company code/i)
@@ -355,6 +356,8 @@ describe('vendor onboarding journey', () => {
     const r = await SELECT.one.from('jones.vob.VendorRequests').where({ ID: id })
     await cds.tx(async () => {
       await INSERT.into('jones.vob.VendorRequests').entries({ ...r, ID: freshId, requestNumber: 'VOB-2099-90002', companyName: 'Transient Queue Test Ltd', status: 'CREATING', sapVendorNumber: null })
+      const route = require('../srv/lib/workflow').routeFor(r)
+      await INSERT.into('jones.vob.ApprovalSteps').entries(route.steps.map((step, index) => ({ request_ID: freshId, round: r.round, step: step.code, decision: 'APPROVED', userId: `synthetic-queue-approver-${index}`, userName: 'Synthetic Queue Approver', comment: 'Queue recovery test approval', decidedAt: new Date().toISOString() })))
       await queue.enqueue(freshId)
     })
     let calls = 0
@@ -373,7 +376,8 @@ describe('vendor onboarding journey', () => {
       const second = require('../srv/lib/sap/creation-queue')
       await Promise.all([queue.idle(), second.idle()])
       assert.equal(calls, 2)
-      assert.equal((await SELECT.one.from('jones.vob.VendorRequests').where({ ID: freshId })).status, 'CREATED')
+      const completed = await SELECT.one.from('jones.vob.VendorRequests').where({ ID: freshId })
+      assert.equal(completed.status, 'CREATED', completed.sapConfirmationJson)
     } finally { mock.createVendor = original }
   })
 

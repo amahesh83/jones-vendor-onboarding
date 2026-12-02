@@ -157,6 +157,7 @@ async function createInvite (actor, input) {
     requesterId: actor.id, requesterName: actor.name, requesterEmail: actor.email,
     businessReason: String(input.businessReason).trim().slice(0, 500),
     accountType: input.accountType, paymentTerms: input.paymentTerms, currency,
+    documentPolicySnapshot: JSON.stringify(cfg.docTypes.map(d => ({ code: d.code, label: d.label, help: d.help, needsValidUntil: !!d.needsValidUntil, requiredFor: d.requiredFor, countries: d.countries, sortOrder: d.sortOrder }))),
     vendorContactName: String(input.vendorContactName).trim().slice(0, 120), vendorEmail: email,
     companyName: String(input.companyName).trim().replace(/\s+/g, ' ').slice(0, 140), country,
     accountHolder: null,
@@ -226,6 +227,7 @@ async function vendorView (r) {
   const cfg = await config()
   const nextReview = W.routeStep(r)
   const ctx = ctxFor(r, cfg)
+  const docTypes = requestDocumentPolicy(r, cfg)
   const at = byCode(cfg.accountTypes, r.accountType)
   const st = vendorStatus(r)
   const data = {}
@@ -258,9 +260,9 @@ async function vendorView (r) {
     submittedAt: r.submittedAt,
     lastSavedAt: r.lastSavedAt,
     documents: docs.filter(d => d.scanStatus !== 'INFECTED'),
-    documentTypes: V.visibleDocTypes(cfg.docTypes, ctx).map(d => ({
+    documentTypes: V.visibleDocTypes(docTypes, ctx).map(d => ({
       code: d.code, label: d.label, help: d.help, needsValidUntil: !!d.needsValidUntil,
-      required: V.requiredDocTypes(cfg.docTypes, ctx).some(x => x.code === d.code),
+      required: V.requiredDocTypes(docTypes, ctx).some(x => x.code === d.code),
     })),
     countries: cfg.countries.map(c => ({ code: c.code, name: c.name, defaultCurrency: c.defaultCurrency })),
     supportEmail: cfg.settings.supportEmail,
@@ -308,7 +310,8 @@ async function uploadDocument (r, input, actor) {
   assertEditable(r)
   const cfg = await config()
   const ctx = ctxFor(r, cfg)
-  const type = V.visibleDocTypes(cfg.docTypes, ctx).find(d => d.code === input.docType)
+  const docTypes = requestDocumentPolicy(r, cfg)
+  const type = V.visibleDocTypes(docTypes, ctx).find(d => d.code === input.docType)
   if (!type) fail(400, 'BAD_TYPE', 'Unknown document type.')
   let validUntil = null
   if (type.needsValidUntil) {
@@ -346,14 +349,26 @@ async function removeDocument (r, docId, actor) {
 
 function missingDocuments (r, cfg, docs) {
   const ctx = ctxFor(r, cfg)
+  const docTypes = requestDocumentPolicy(r, cfg)
   const today = new Date().toISOString().slice(0, 10)
   const out = []
-  for (const t of V.requiredDocTypes(cfg.docTypes, ctx)) {
+  for (const t of V.requiredDocTypes(docTypes, ctx)) {
     const d = docs.find(x => x.docType === t.code && x.scanStatus === 'CLEAN')
     if (!d) out.push({ code: t.code, label: t.label, problem: 'missing' })
     else if (t.needsValidUntil && d.validUntil && String(d.validUntil) < today) out.push({ code: t.code, label: t.label, problem: 'expired' })
   }
   return out
+}
+
+function requestDocumentPolicy (r, cfg) {
+  if (r.documentPolicySnapshot) {
+    try {
+      const snapshot = JSON.parse(r.documentPolicySnapshot)
+      if (Array.isArray(snapshot)) return snapshot
+    } catch {}
+  }
+  // Requests created before document policies were snapshotted retain the legacy live configuration behavior.
+  return cfg.docTypes
 }
 
 /** Duplicate checks: SAP (adapter) and open requests. */
@@ -747,6 +762,11 @@ async function simulate (actor, id, correlationId) {
   } else if (!(r.status === 'SAP_ERROR' && isAdmin(actor))) fail(409, 'WRONG_STATUS', 'Simulation is available at the finance step.')
   const cfg = await config()
   const payload = await payloadFor(r, cfg, true)
+  // The ECC endpoint validates VOB request identity and a SHA-256 proof for
+  // every call, including simulation. Test runs are rolled back in ABAP and
+  // never written to ZVOB_REQLOG, but still need a well-formed proof envelope.
+  payload.vobRequestId = r.ID
+  payload.confirmationFingerprint = U.sha256(JSON.stringify(payload))
   let out
   try {
     const res = await sap().createVendor(payload)
@@ -782,7 +802,19 @@ async function justifyDuplicate (actor, id, text) {
 async function retry (actor, id, input = {}) {
   if (!isAdmin(actor)) fail(403, 'NOT_ALLOWED', 'Only a master data admin can retry SAP creation.')
   const r = await load(id)
-  if (r.status !== 'SAP_ERROR' && r.status !== 'CREATED') fail(409, 'WRONG_STATUS', 'Only requests with an SAP error can be retried.')
+  if (['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(r.status)) {
+    if (!r.sapVendorNumber) fail(409, 'SAP_OUTCOME_UNKNOWN', 'The vendor number is missing. Check the ECC request and application logs before retrying.')
+    const existingJob = await SELECT.one.from('jones.vob.SapCreationJobs').columns('state').where({ requestId: id })
+    if (['READY', 'WORKING'].includes(existingJob?.state)) fail(409, 'RETRY_PENDING', 'SAP confirmation is already queued or running.')
+    try { await verifyVendor(sap(), r.sapVendorNumber) } catch { fail(503, 'SAP_OUTCOME_UNKNOWN', 'SAP did not confirm the existing vendor. No action was queued; ask the SAP administrator to investigate.') }
+    const changed = await UPDATE(E.R).set({ status: 'CONFIRMATION_PENDING' }).where({ ID: id, status: { in: ['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'] } })
+    if (!changed) fail(409, 'RETRY_PENDING', 'This confirmation is already being retried.')
+    await U.audit(id, actor, 'SAP_CONFIRMATION_RETRY', 'Admin queued standard SAP confirmation for the existing vendor; creation will not be repeated.', { vendorNumber: r.sapVendorNumber })
+    const queued = await require('./sap/creation-queue').retryFailed(id)
+    if (!queued) await require('./sap/creation-queue').enqueue(id)
+    return { status: 'CONFIRMATION_PENDING', startCreation: true, confirmationOnly: true }
+  }
+  if (r.status !== 'SAP_ERROR' && r.status !== 'CREATED') fail(409, 'WRONG_STATUS', 'Only SAP errors or unconfirmed vendor creations can be retried.')
   if (r.sapVendorNumber) {
     try {
       await verifyVendor(sap(), r.sapVendorNumber)
@@ -858,6 +890,11 @@ async function createInSap (id, { attempt = 1 } = {}) {
   const cfg = await tx(() => config())
   const payload = await tx(() => payloadFor(r, cfg, false))
   payload.recoverMissingVendor = !!r.sapRecoveryRequested
+  // Keep the human request number used for ECC idempotency and the CAP UUID
+  // used for cross-system proof distinct in SAP's request log.
+  payload.vobRequestId = r.ID
+  const createFingerprint = U.sha256(JSON.stringify(payload))
+  payload.confirmationFingerprint = createFingerprint
   let result, error
   try {
     result = await sap().createVendor(payload)
@@ -884,8 +921,8 @@ async function createInSap (id, { attempt = 1 } = {}) {
       await UPDATE(E.N).set({ status: 'SUPERSEDED' }).where({ request_ID: id, status: 'SENT', template: { in: ['createdRequester', 'createdVendor'] } })
       await U.audit(id, U.SYSTEM, 'SAP_VENDOR_NUMBER_REPLACED', '', { previousVendorNumber: r.sapVendorNumber, confirmedVendorNumber: result.vendorNumber })
     }
-    await UPDATE(E.R).set({ status: 'CREATED', sapVendorNumber: result.vendorNumber, createdInSapAt: iso(now()), closedAt: iso(now()), currentStep: null, sapMessagesJson: JSON.stringify({ messages: result.messages, result: result.result }) }).where({ ID: id })
-    await U.audit(id, U.SYSTEM, 'CREATED', result.result === 'ALREADY_CREATED' ? `SAP already had vendor ${result.vendorNumber} for this request (no duplicate created)` : `Vendor ${result.vendorNumber} created in SAP company code ${r.companyCode}`)
+    await UPDATE(E.R).set({ status: 'CONFIRMATION_PENDING', sapVendorNumber: result.vendorNumber, sapCreateFingerprint: createFingerprint, createdInSapAt: iso(now()), closedAt: null, currentStep: null, sapMessagesJson: JSON.stringify({ messages: result.messages, result: result.result }), sapConfirmationJson: JSON.stringify({ state: 'PENDING', vendorNumber: result.vendorNumber }) }).where({ ID: id })
+    await U.audit(id, U.SYSTEM, 'SAP_VENDOR_CREATED', result.result === 'ALREADY_CREATED' ? `SAP already had vendor ${result.vendorNumber} for this request; initial confirmation is pending.` : `Vendor ${result.vendorNumber} created in SAP company code ${r.companyCode}; initial confirmation is pending.`, { vendorNumber: result.vendorNumber })
   })
   // attachments: FIN-010 PDF + documents (failure here never undoes the creation)
   try {
@@ -904,6 +941,44 @@ async function createInSap (id, { attempt = 1 } = {}) {
     LOG.error('Attaching documents failed', e)
     await tx(() => U.audit(id, U.SYSTEM, 'ATTACH_FAILED', `The vendor was created, but attaching the documents in SAP failed: ${e.message}`))
   }
+}
+
+/** Confirm only a vendor already created and read back. The adapter must use
+ * a separately authenticated SAP principal and a standard SAP confirmation
+ * operation. This path never calls createVendor. */
+async function confirmInSap (id) {
+  const r = await cds.tx(() => SELECT.one.from(E.R).where({ ID: id }))
+  if (!r || !['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(r.status) || !r.sapVendorNumber) return
+  const [cfg, decisions] = await Promise.all([cds.tx(() => config()), decisionsOf(id)])
+  const route = W.routeFor(r)
+  const approved = new Set(decisions.filter(d => d.round === r.round && d.decision === 'APPROVED').map(d => d.step))
+  if (route.steps.some(s => !approved.has(s.code))) throw new Error('The saved approval route is incomplete; SAP confirmation was not attempted.')
+  const expectedPayload = await payloadFor(r, cfg, false)
+  expectedPayload.recoverMissingVendor = !!r.sapRecoveryRequested
+  expectedPayload.vobRequestId = r.ID
+  const payloadSha256 = U.sha256(JSON.stringify(expectedPayload))
+  if (!r.sapCreateFingerprint || payloadSha256 !== r.sapCreateFingerprint) throw new Error('The approved vendor data no longer matches the SAP creation snapshot. Review the vendor in ECC before confirmation.')
+  const proof = { requestId: r.ID, requestNumber: r.requestNumber, companyCode: r.companyCode, payloadSha256 }
+  const adapter = sap()
+  if (typeof adapter.confirmVendor !== 'function' || typeof adapter.getConfirmation !== 'function') {
+    const e = new Error('A separately authenticated standard SAP confirmation destination is not configured.')
+    e.kind = 'BUSINESS'
+    throw e
+  }
+  const result = await adapter.confirmVendor(r.sapVendorNumber, proof)
+  if (!result || result.result !== 'CONFIRMED' || String(result.vendorNumber || '').replace(/^0+/, '') !== String(r.sapVendorNumber).replace(/^0+/, '')) {
+    throw new Error('SAP did not confirm the sensitive-field change for the existing vendor.')
+  }
+  const state = await adapter.getConfirmation(r.sapVendorNumber, proof)
+  if (!state || state.sensitiveChangesConfirmed !== true || String(state.vendorNumber || '').replace(/^0+/, '') !== String(r.sapVendorNumber).replace(/^0+/, '')) {
+    throw new Error('SAP confirmation read-back did not verify the existing vendor state.')
+  }
+  await cds.tx(async () => {
+    const updated = await UPDATE(E.R).set({ status: 'CREATED', sapConfirmedAt: iso(now()), closedAt: iso(now()), sapConfirmationJson: JSON.stringify({ state: 'CONFIRMED', at: iso(now()), vendorNumber: r.sapVendorNumber }) }).where({ ID: id, status: { in: ['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'] }, sapVendorNumber: r.sapVendorNumber })
+    if (!updated) fail(409, 'CONFIRMATION_RACE', 'The request changed during SAP confirmation. Check the request before retrying.')
+    await U.audit(id, U.SYSTEM, 'SAP_SENSITIVE_CONFIRMED', `SAP standard confirmation was read back successfully for vendor ${r.sapVendorNumber}.`, { vendorNumber: r.sapVendorNumber })
+    await U.audit(id, U.SYSTEM, 'CREATED', `Vendor ${r.sapVendorNumber} is ready after SAP creation and sensitive-field confirmation.`)
+  })
 }
 
 /** Retry created-number emails from the durable SAP job without calling SAP again. */
@@ -977,6 +1052,8 @@ function waitingOn (r) {
   if (step) return step.code === 'REQUESTER' ? r.requesterName : W.roleLabel(step.role)
   if (r.status === 'SAP_ERROR') return 'Master data admin'
   if (r.status === 'CREATING') return 'SAP'
+  if (r.status === 'CONFIRMATION_PENDING') return 'SAP confirmation'
+  if (r.status === 'CONFIRMATION_ERROR') return 'Master data admin'
   return ''
 }
 
@@ -1010,7 +1087,7 @@ async function list (actor, { view = 'all', q = '' } = {}) {
   else if (view === 'open') out = out.filter(r => r.open)
   else if (view === 'created') out = out.filter(r => r.status === 'CREATED')
   else if (view === 'closed') out = out.filter(r => ['REJECTED', 'EXPIRED', 'CANCELLED'].includes(r.status))
-  else if (view === 'sap-errors') out = out.filter(r => r.status === 'SAP_ERROR')
+  else if (view === 'sap-errors') out = out.filter(r => ['SAP_ERROR', 'CONFIRMATION_ERROR'].includes(r.status))
   const term = String(q).trim().toLowerCase()
   if (term) out = out.filter(r => [r.companyName, r.requestNumber, r.vendorEmail, r.sapVendorNumber, r.requesterName].some(v => String(v || '').toLowerCase().includes(term)))
   return out
@@ -1026,7 +1103,7 @@ async function dashboard (actor) {
   const groups = [
     { key: 'vendor', label: 'With the vendor', statuses: ['INVITED', 'IN_PROGRESS', 'RETURNED'] },
     ...W.STEPS.map(s => ({ key: s.code, label: s.short, statuses: [s.status] })),
-    { key: 'sap', label: 'SAP', statuses: ['CREATING', 'SAP_ERROR'] },
+    { key: 'sap', label: 'SAP', statuses: ['CREATING', 'SAP_ERROR', 'CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'] },
     { key: 'created', label: 'Created', statuses: ['CREATED'] },
   ]
   const events = await SELECT.from(E.A).columns('at', 'actorName', 'actorType', 'event', 'message', 'request_ID').orderBy('at desc').limit(14)
@@ -1038,7 +1115,7 @@ async function dashboard (actor) {
       overSla: all.filter(r => r.overSla).length,
       createdThisMonth: created90.filter(r => String(r.createdInSapAt || '').startsWith(month)).length,
       avgDaysToCreate: avg === null ? null : Math.round(avg * 10) / 10,
-      sapErrors: all.filter(r => r.status === 'SAP_ERROR').length,
+      sapErrors: all.filter(r => ['SAP_ERROR', 'CONFIRMATION_ERROR'].includes(r.status)).length,
     },
     waiting: all.filter(r => r.canAct).slice(0, 8),
     mine: all.filter(r => r.requesterId === actor.id && r.open).slice(0, 6),
@@ -1059,6 +1136,8 @@ function nextAction (r) {
     RETURNED: 'The vendor makes the requested changes and resubmits. All approval steps restart, including a fresh bank call-back.',
     SUBMITTED: 'The system checks the details and possible duplicates, then starts the saved approval route.',
     CREATING: 'The system creates the vendor in SAP. Usually a few moments; temporary failures are retried automatically.',
+    CONFIRMATION_PENDING: `Vendor ${r.sapVendorNumber || ''} exists in SAP. The system is completing the separate standard sensitive-field confirmation; the request is not marked ready until SAP confirms it.`,
+    CONFIRMATION_ERROR: `Vendor ${r.sapVendorNumber || ''} exists in SAP, but its sensitive-field confirmation is unconfirmed. An administrator can retry confirmation only; SAP vendor creation will not be repeated.`,
     SAP_ERROR: 'A master data administrator reviews the SAP error, corrects the allowed finance fields and retries. No completion time is guaranteed until the error is resolved.',
     CREATED: `Vendor ${r.sapVendorNumber || ''} is recorded as created. ${r.pdfAttached ? 'Documents are attached in SAP.' : 'Document attachment is not confirmed.'} Check the timeline for notification delivery.`,
     REJECTED: 'This request is closed. The requester sees the reason; the vendor receives a neutral update.',
@@ -1116,6 +1195,18 @@ async function detail (actor, id, { revealBank = false } = {}) {
       messages: Array.isArray(parsed.messages) ? parsed.messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field, text: redactKnownBankValues(String(m.text || '').slice(0, 1000), r) })) : [],
     }
   }
+  let sapDiagnostics = U.parseJson(r.sapMessagesJson, null)
+  if (r.status === 'SAP_ERROR' && (!Array.isArray(sapDiagnostics?.messages) || sapDiagnostics.messages.length === 0)) {
+    // Older queue failures stored an empty message list. Give those existing
+    // requests an actionable diagnostic on read; never imply this is a SAP
+    // field validation message when ECC did not return one.
+    sapDiagnostics = {
+      ...(sapDiagnostics || {}),
+      kind: sapDiagnostics?.kind || 'WORKER',
+      plain: sapDiagnostics?.plain || 'SAP processing could not complete. An administrator should check the CAP application log using the request ID before retrying.',
+      messages: [{ type: 'E', id: 'VOB', number: 'WORKER', text: 'No SAP field messages were recorded for this failure. Check the CAP application log using the request ID before retrying.' }],
+    }
+  }
   const visibleDocuments = reveal ? documents : documents.map(d => d.docType === 'BANK_LETTER' ? { ...d, fileName: 'Bank evidence.pdf' } : d)
   // changes since the previous submission
   let changes = []
@@ -1152,7 +1243,7 @@ async function detail (actor, id, { revealBank = false } = {}) {
       vendorContactName: r.vendorContactName, vendorEmail: r.vendorEmail, inviteExpiresAt: r.inviteExpiresAt,
       returnMessage: reveal ? r.returnMessage : redactKnownBankValues(r.returnMessage, r), returnSections: r.returnSections, rejectReason: reveal ? r.rejectReason : redactKnownBankValues(r.rejectReason, r),
       declarationName: r.declarationName, declarationAt: r.declarationAt,
-      sapVendorNumber: r.sapVendorNumber, createdInSapAt: r.createdInSapAt, pdfAttached: !!r.pdfAttached,
+      sapVendorNumber: r.sapVendorNumber, createdInSapAt: r.createdInSapAt, sapConfirmedAt: r.sapConfirmedAt, pdfAttached: !!r.pdfAttached,
       duplicateBlocking: !!r.duplicateBlocking, duplicateJustification: reveal ? r.duplicateJustification : redactKnownBankValues(r.duplicateJustification, r),
       countryName: byCode(cfg.countries, r.country)?.name,
     },
@@ -1161,7 +1252,8 @@ async function detail (actor, id, { revealBank = false } = {}) {
     data, bankRevealed: reveal, canSeeBank: canSeeBank(actor),
     duplicates: U.parseJson(r.duplicatesJson, null),
     simulation: reveal ? U.parseJson(r.sapSimulationJson, null) : safeDiagnostics(r.sapSimulationJson),
-    sap: reveal ? U.parseJson(r.sapMessagesJson, null) : safeDiagnostics(r.sapMessagesJson),
+    sap: reveal ? sapDiagnostics : safeDiagnostics(JSON.stringify(sapDiagnostics)),
+    sapConfirmation: reveal ? U.parseJson(r.sapConfirmationJson, null) : safeDiagnostics(r.sapConfirmationJson),
     finance: financeDefaults(r, cfg),
     steps, decisions: visibleDecisions, bankChecks: visibleBankChecks, documents: visibleDocuments, missingDocuments: missing, changes,
     bankChanged: changes.some(c => c.bank),
@@ -1175,7 +1267,7 @@ async function detail (actor, id, { revealBank = false } = {}) {
       simulate: (can.ok && r.status === 'PENDING_FINANCE') || (r.status === 'SAP_ERROR' && isAdmin(actor)),
       justify: can.ok && !!r.duplicateBlocking && !r.duplicateJustification,
       requesterEdit: can.ok && r.status === 'PENDING_REQUESTER',
-      retry: ['SAP_ERROR', 'CREATED'].includes(r.status) && isAdmin(actor),
+      retry: ['SAP_ERROR', 'CREATED', 'CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(r.status) && isAdmin(actor),
       adminReject: r.status === 'SAP_ERROR' && isAdmin(actor),
       resend: (owner || isAdmin(actor)) && ['INVITED', 'IN_PROGRESS', 'RETURNED', 'EXPIRED'].includes(r.status),
       changeEmail: (owner || isAdmin(actor)) && r.status === 'INVITED',
@@ -1272,5 +1364,5 @@ module.exports = {
   E, config, load, ctxFor, createInvite, resendInvite, changeVendorEmail, cancel,
   vendorView, saveSection, uploadDocument, removeDocument, submit, missingDocuments,
   decide, recordBankVerification, updateVendorTax, setFinanceData, simulate, justifyDuplicate, retry, adminReject,
-  startCreation, createInSap, sendCreatedNotifications, idle, fin010, document, list, dashboard, detail, runJobs, vendorActor, financeDefaults, canSeeBank,
+  startCreation, createInSap, confirmInSap, sendCreatedNotifications, idle, fin010, document, list, dashboard, detail, runJobs, vendorActor, financeDefaults, canSeeBank,
 }

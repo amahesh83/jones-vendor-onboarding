@@ -88,10 +88,13 @@ async function upload (page, code) {
 async function fillVendor (page, request, inspect) {
   const gb = request.body.country === 'GB'
   const unique = parseInt(require('node:crypto').createHash('sha256').update(request.ID).digest('hex').slice(0, 7), 16) % 8999999
+  const ieDigits = String(1000000 + unique)
+  const ieSum = [...ieDigits].reduce((total, digit, index) => total + Number(digit) * (8 - index), 0)
+  const ieVat = `IE${ieDigits}${'WABCDEFGHIJKLMNOPQRSTUV'[ieSum % 23]}`
   const values = {
-    company: { country: gb ? 'GB' : 'IE', companyName: request.body.companyName, street: '1 Test Street', city: gb ? 'London' : 'Dublin', postCode: gb ? 'SW1A 1AA' : 'D04 HN50', companyRegNo: gb ? '12345678' : '123456' },
+    company: { country: gb ? 'GB' : 'IE', companyName: request.body.companyName, street: '1 Test Street', city: gb ? 'London' : 'Dublin', postCode: gb ? 'SW1A 1AA' : 'D04 HN50', companyRegNo: gb ? String(10000000 + unique % 89999999) : String(100000 + unique % 900000) },
     contacts: { accountsContactName: 'Taylor Test', accountsEmail: request.body.vendorEmail },
-    tax: { vatNumber: gb ? 'GB987654321' : 'IE' + (1000000 + unique) + 'T', rctNumber: '1234567T', utrNumber: '1234567890', cisNumber: 'CIS12345' },
+    tax: { vatNumber: gb ? 'GB987654321' : ieVat, rctNumber: '1234567T', utrNumber: '1234567890', cisNumber: 'CIS12345' },
     bank: { iban: gb ? 'GB82WEST12345698765432' : V.makeIban('IE', 'AIBK931152' + String(10000000 + unique).padStart(8, '0')), bic: gb ? 'WESTGB2L' : 'AIBKIE2D', bankName: 'Test Bank', bankAddress: '1 Test Square', accountHolder: request.body.companyName, bankContactName: 'Taylor Test', bankContactPhone: '+35315550123' },
   }
   for (const section of ['company', 'contacts', 'tax', 'bank']) {

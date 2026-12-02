@@ -80,6 +80,10 @@ const AUDIT_MESSAGES = {
   SAP_SIMULATED: 'SAP check completed', DUPLICATE_JUSTIFIED: 'Duplicate review completed', SAP_RETRY: 'SAP creation retry started',
   SAP_ERROR: 'SAP creation needs administrator attention', CREATED: 'Vendor created in SAP', ATTACHED: 'SAP attachments processed',
   SAP_RECONCILIATION_FAILED: 'SAP confirmed the reported vendor is missing; request reopened for recovery',
+  SAP_VENDOR_CREATED: 'Vendor exists in SAP; initial sensitive-field confirmation is pending',
+  SAP_SENSITIVE_CONFIRMED: 'SAP standard sensitive-field confirmation completed and was read back',
+  SAP_CONFIRMATION_RETRY: 'SAP confirmation retry started for the existing vendor',
+  SAP_CONFIRMATION_ERROR: 'SAP sensitive-field confirmation needs administrator attention',
   SAP_VENDOR_NUMBER_REPLACED: 'SAP recovery confirmed a replacement vendor number',
   PURCHASING_ORG_FIXED: 'Purchasing organisation set to required 0002 before SAP transfer',
   ATTACH_FAILED: 'SAP attachments could not be added', DOCUMENT_VIEWED: 'A supporting document was viewed',
@@ -102,13 +106,13 @@ function auditMessage (event, original) {
 /** Write one append-only audit event with a non-sensitive, event-specific label. */
 async function audit (requestId, actor, event, _message, _details) {
   let details = event === 'TAX_DATA_CHANGED' && _details ? JSON.stringify(_details) : null
-  if (['SAP_RECONCILIATION_FAILED', 'SAP_VENDOR_NUMBER_REPLACED', 'SAP_RETRY'].includes(event) && _details) {
+  if (['SAP_RECONCILIATION_FAILED', 'SAP_VENDOR_NUMBER_REPLACED', 'SAP_RETRY', 'SAP_VENDOR_CREATED', 'SAP_SENSITIVE_CONFIRMED', 'SAP_CONFIRMATION_RETRY', 'SAP_CONFIRMATION_ERROR'].includes(event) && _details) {
     const safe = {}
-    for (const key of ['previousVendorNumber', 'confirmedVendorNumber']) {
+    for (const key of ['previousVendorNumber', 'confirmedVendorNumber', 'vendorNumber']) {
       if (/^\d{1,10}$/.test(String(_details[key] || ''))) safe[key] = String(_details[key])
     }
     for (const key of ['fromStatus', 'toStatus']) {
-      if (['CREATED', 'SAP_ERROR', 'CREATING'].includes(_details[key])) safe[key] = _details[key]
+      if (['CREATED', 'SAP_ERROR', 'CREATING', 'CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(_details[key])) safe[key] = _details[key]
     }
     details = JSON.stringify(safe)
   }

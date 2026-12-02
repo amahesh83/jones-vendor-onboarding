@@ -316,7 +316,7 @@ Codex must keep the SAP targets **configurable** where marked ⚙. Items marked 
 | Account types | Code, label, help text, sub-contractor flag, required documents, default reconciliation account per company code, default WHT type |
 | Payment terms | `30EOM`/`60EOM`/`90EOM` → SAP `ZTERM` per company code; approvals now come from ApprovalRoutes |
 | Currencies | ISO list; default per country |
-| Document types | Bank letter (all), tax clearance, insurance, safety statement, RCT1 (Q11), sub-contract agreement; required per account type; needs a valid-until date |
+| Document types | Bank letter (all), tax clearance, insurance, safety statement, RCT1 (Q11), sub-contract agreement; admins configure whether each is required by supplier type and country, and whether it needs a valid-until date. Requirements are snapshotted when an invitation is created so later admin edits affect new invitations only. |
 | Withholding tax | Per company code + country + account type: WHT type and allowed codes (e.g. RCT 0/20/35 %) |
 | Approval routes | Priority, conditions, ordered steps, active flag, bank-check mode; see §6 and ADR-003 |
 | Approver directory | Role → notification email list |

@@ -13,7 +13,7 @@ const { SapBusinessError, SapTransientError } = require('./errors')
 
 const RANGES = { YBIV: 100000, YBCS: 600000, YBSP: 700000, YBVE: 800000 }
 
-let vendors, byRequest, attachments
+let vendors, byRequest, attachments, confirmed
 
 function seedVendors () {
   return [
@@ -29,6 +29,7 @@ function reset () {
   vendors = new Map(seedVendors().map(v => [v.vendorNumber, v]))
   byRequest = new Map()
   attachments = new Map()
+  confirmed = new Set()
 }
 reset()
 
@@ -42,8 +43,8 @@ async function ping () {
 async function lookups ({ country = 'IE', companyCode = 'IE01', bankKey = '' } = {}) {
   return {
     source: 'MOCK',
-    companyCodes: [{ code: 'IE01', name: "H. A. O'Neil Limited", country: 'IE', currency: 'EUR' }],
-    purchasingOrgs: [{ code: '0002', name: 'Jones Eng Ltd Purc', companyCode: 'IE01' }],
+    companyCodes: [{ code: 'IE01', name: "H. A. O'Neil Limited", country: 'IE', currency: 'EUR' }, { code: 'IE02', name: "H. A. O'Neil Limited (test company code)", country: 'IE', currency: 'EUR' }],
+    purchasingOrgs: [{ code: '0002', name: 'Jones Eng Ltd Purc', companyCode: 'IE01' }, { code: '0002', name: 'Jones Eng Ltd Purc (IE02 test)', companyCode: 'IE02' }],
     banks: bankKey ? [{ country, bankKey, name: 'Synthetic mock bank key', swift: '' }] : [],
     // These fixtures are intentionally synthetic and exist only for demo/test
     // workflows. Production defaults are read from the connected ECC system.
@@ -53,7 +54,7 @@ async function lookups ({ country = 'IE', companyCode = 'IE01', bankKey = '' } =
 }
 
 async function companyCodes () {
-  return { source: 'MOCK', companyCodes: [{ code: 'IE01', name: "H. A. O'Neil Limited", country: 'IE', currency: 'EUR' }] }
+  return { source: 'MOCK', companyCodes: [{ code: 'IE01', name: "H. A. O'Neil Limited", country: 'IE', currency: 'EUR' }, { code: 'IE02', name: "H. A. O'Neil Limited (test company code)", country: 'IE', currency: 'EUR' }] }
 }
 
 async function duplicates ({ name, postCode, vatNumber, iban }) {
@@ -124,6 +125,24 @@ async function getVendor (lifnr) {
   return { vendorNumber: v.vendorNumber, accountGroup: v.accountGroup, name: v.name, city: v.city, country: v.country, attachments: (attachments.get(lifnr) || []).map(a => a.fileName) }
 }
 
+async function confirmVendor (lifnr, proof) {
+  await delay(50)
+  if (!vendors.has(lifnr)) throw new SapBusinessError([{ type: 'E', id: 'VOB', number: 'MISSING', text: `Vendor ${lifnr} was not found for confirmation.` }])
+  if (!proof?.requestId || !/^[a-f\d]{64}$/.test(proof.payloadSha256 || '')) throw new SapBusinessError([{ type: 'E', id: 'VOB', number: 'PROOF', text: 'The approved creation fingerprint is missing.' }])
+  const savedPayload = vendors.get(lifnr).payload
+  if (savedPayload?.confirmationFingerprint !== proof.payloadSha256 || savedPayload?.requestId !== proof.requestNumber || savedPayload?.vobRequestId !== proof.requestId || savedPayload?.companyCode !== proof.companyCode) throw new SapBusinessError([{ type: 'E', id: 'VOB', number: 'PROOF', text: 'The request identity or creation fingerprint does not match the SAP request record.' }])
+  if (/SAPFAIL-CONFIRM/i.test(vendors.get(lifnr).name)) throw new SapBusinessError([{ type: 'E', id: 'VOB', number: 'CONFIRM', text: 'Mock SAP standard sensitive-field confirmation failed; vendor creation remains saved.' }])
+  confirmed.add(lifnr)
+  return { result: 'CONFIRMED', vendorNumber: lifnr }
+}
+
+async function getConfirmation (lifnr, proof) {
+  await delay(30)
+  const savedPayload = vendors.get(lifnr)?.payload
+  if (!savedPayload || savedPayload.confirmationFingerprint !== proof?.payloadSha256 || savedPayload.requestId !== proof.requestNumber || savedPayload.vobRequestId !== proof.requestId || savedPayload.companyCode !== proof.companyCode) return { vendorNumber: lifnr, sensitiveChangesConfirmed: false }
+  return { vendorNumber: lifnr, sensitiveChangesConfirmed: confirmed.has(lifnr) }
+}
+
 async function addAttachment (lifnr, { fileName, mimeType, contentBase64 }) {
   if (!vendors.has(lifnr)) throw new SapBusinessError([{ type: 'E', text: `Vendor ${lifnr} not found` }])
   const list = attachments.get(lifnr) || []
@@ -132,4 +151,4 @@ async function addAttachment (lifnr, { fileName, mimeType, contentBase64 }) {
   return { ok: true, messages: [{ type: 'S', text: `${fileName} attached to vendor ${lifnr}` }] }
 }
 
-module.exports = { kind: 'mock', ping, lookups, companyCodes, duplicates, createVendor, getVendor, addAttachment, reset, _vendors: () => vendors }
+module.exports = { kind: 'mock', ping, lookups, companyCodes, duplicates, createVendor, getVendor, confirmVendor, getConfirmation, addAttachment, reset, _vendors: () => vendors }

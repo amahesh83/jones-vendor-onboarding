@@ -7,10 +7,18 @@
 const cds = require('@sap/cds')
 const { SapBusinessError, SapTransientError } = require('./errors')
 
-let ecc
+let ecc, confirmation
 async function service () {
   ecc ??= await cds.connect.to('vob-ecc')
   return ecc
+}
+
+// This service must use a separate BTP destination principal authorised for
+// standard SAP sensitive-field confirmation (for example VOB_TEST in DEV).
+// Never pass an identity in the request body: SAP must authenticate it.
+async function confirmationService () {
+  confirmation ??= await cds.connect.to('vob-ecc-confirmation')
+  return confirmation
 }
 
 function normalizeRemoteError (e) {
@@ -88,6 +96,14 @@ async function call (method, path, data) {
   }
 }
 
+async function confirmCall (method, path, data) {
+  try {
+    const srv = await confirmationService()
+    const correlationId = cds.context?.vobCorrelationId
+    return await srv.send({ method, path, data, headers: { 'content-type': 'application/json', accept: 'application/json', ...(correlationId ? { 'x-correlation-id': correlationId } : {}) } })
+  } catch (e) { throw sapErrorFromRemote(e) }
+}
+
 module.exports = {
   kind: 'http',
   ping: () => call('GET', '/ping'),
@@ -105,6 +121,8 @@ module.exports = {
   duplicates: q => call('POST', '/duplicates', q),
   createVendor: p => call('POST', '/vendors', p),
   getVendor: lifnr => call('GET', `/vendors/${encodeURIComponent(lifnr)}`),
+  confirmVendor: (lifnr, proof) => confirmCall('POST', `/vendors/${encodeURIComponent(lifnr)}/confirm`, proof),
+  getConfirmation: (lifnr, proof) => confirmCall('GET', `/vendors/${encodeURIComponent(lifnr)}/confirmation?requestId=${encodeURIComponent(proof.requestId)}&requestNumber=${encodeURIComponent(proof.requestNumber)}&companyCode=${encodeURIComponent(proof.companyCode)}&fingerprint=${encodeURIComponent(proof.payloadSha256)}`),
   addAttachment: (lifnr, a) => call('POST', `/vendors/${encodeURIComponent(lifnr)}/attachments`, a),
   normalizeRemoteError,
   inferField,

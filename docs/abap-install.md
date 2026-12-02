@@ -10,16 +10,16 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
 
 | Object | Purpose |
 |---|---|
-| `ZCL_VOB_REST_HANDLER` | ICF handler for `/sap/zvob/v1/`, including read-only lookup endpoints for companies, purchasing orgs, banks, reconciliation account usage, and purchasing defaults |
-| `ZCL_VOB_VENDOR_SERVICE` | Read-only lookup of T001/T024E/BNKA, T042E/T042Z company-code payment methods, T052/T052U payment terms, and LFB1/LFM1 values; maps JSON to `VMDS_EI_MAIN`, calls `VMD_EI_API=>MAINTAIN_BAPI` (test run or real), commits only when there are no errors |
+| `ZCL_VOB_REST_HANDLER` | ICF handler for `/sap/zvob/v1/`, including read-only lookups and confirmation-state routes |
+| `ZCL_VOB_VENDOR_SERVICE` | Read-only SAP lookups; maps JSON to `VMDS_EI_MAIN`, creates through `VMD_EI_API=>MAINTAIN_BAPI`, records request UUID/company/payload fingerprint, and verifies central/company-code confirmation status |
 | `ZCL_VOB_DUPLICATE_CHECK` / `ZIF_VOB_DUPLICATE_STORE` | Normalises the flat duplicate query and delegates persistence to an injectable interface; ABAP Unit uses a local store double |
 | `ZCL_VOB_DUPLICATE_STORE` | LFA1 VAT/name-postcode and TIBAN/LFBK IBAN matches, merged per vendor |
-| Table `ZVOB_REQLOG` | Included DDIC descriptor: `MANDT`, `REQUEST_ID` CHAR20 (key), `LIFNR`, `STATUS` CHAR10, `CREATED_BY`, `CREATED_ON`, `CREATED_AT`. Persisted with vendor creation in the same commit |
+| Table `ZVOB_REQLOG` | `MANDT`, `REQUEST_ID` CHAR20 (key), `VOB_REQUEST_ID` CHAR36, `COMPANY_CODE`, `PAYLOAD_HASH` CHAR64, `LIFNR`, `STATUS`, and creator/date/time. Proof fields are persisted with vendor creation in the same commit |
 
 ## Install
 
 1. Create a transportable package `ZVOB` in DEV. Generate the offline abapGit ZIP using `npm run package:abap` on Windows PowerShell, or ZIP the **contents** of `abap/` (including `.abapgit.xml` and `src/`). The ZIP root must contain `.abapgit.xml`, not an enclosing `abap` folder.
-2. In abapGit create an offline repository for `ZVOB`, import that ZIP, review and activate the DDIC table, interface, duplicate-store/check classes and vendor/REST classes. Do not try to use this repository root as an online ABAP-only repository: the abapGit root is the `abap/` export.
+2. In abapGit create an offline repository for `ZVOB`, import that ZIP, review and activate the DDIC table, interface, duplicate-store/check classes and vendor/REST classes. Existing `ZVOB_REQLOG` rows will have blank proof fields; the new confirmation endpoints intentionally reject those legacy rows until a controlled reconciliation fills their provenance. Do not try to use this repository root as an online ABAP-only repository: the abapGit root is the `abap/` export.
 3. Work through every `VERIFY IN DEV` item:
    - `/UI2/CL_JSON` availability (else replace with sXML JSON writer/reader)
    - `T024E-EKOTX` and `T024E-BUKRS` availability/meaning in this ECC build; confirm returned purchasing orgs and company assignments in SE16N
@@ -30,6 +30,12 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
    - verify LFB1 `ZUAWA` (sort key) and `REPRF` (check double invoice), their `VMDS_EI_*` payload component names/types, and company-code aggregates; use a default only when every LFB1 row has the same value
    - verify LFM1 `ZTERM`, `WAERS`, `WEBRE`, and `KZAUT` names/values; compare full purchasing-org `0002` aggregates with SE16N
    - `VMD_EI_API=>MAINTAIN_BAPI` parameter names and `VMDS_EI_*` structure/field names (bank IBAN field, purchasing `WEBRE`, withholding tax structure)
+   - confirm that the CAP `confirmationFingerprint` is 64 hexadecimal characters and that `VOB_REQUEST_ID` is the CAP request UUID; the persisted value must match the create payload used by CAP
+   - verify `LFA1-CONFS` and `LFB1-CONFS` meanings (`space` confirmed, `1` pending, `2` rejected) and that both scopes are required by the approval contract
+   - verify `IF_HTTP_REQUEST->GET_FORM_FIELD` returns URL query values for the GET confirmation route
+   - **VERIFY IN DEV:** import and activate the recorded FK08 BDC adapter, then test `CALL TRANSACTION 'FK08'` in background mode with a synthetic vendor whose central and company-code statuses are pending. Confirm both scopes are read back as confirmed; verify BDC messages and authorization failures leave the request in confirmation error. The checked-in screen sequence comes from DEV recording `ZVOB_FK08` (0505, then 0530 `=CONF`, then 0530 `=UPDA`) and has only been manually exercised for vendor 100051 where the company-code scope was already confirmed
+   - ensure the create destination authenticates as `CPICONNECT` and the separate `VOB_ECC_CONFIRM` destination authenticates as an independently authorized confirmer (`VOB_TEST` in DEV); the code compares `ZVOB_REQLOG-CREATED_BY` with `SY-UNAME` and rejects same-user confirmation
+   - do not make confirmation return success by changing `CONFS`, confirmation timestamps, or TIBAN directly
    - `BAPI_BANK_CREATE` parameter for update/test mode
    - how the new LIFNR is returned in `ES_MASTER_DATA_CORRECT`
    - IBAN duplicate join against `TIBAN`/`LFBK`: bank control key, leading zeros and validity handling
@@ -54,6 +60,7 @@ The CAP app talks to ECC only through the small REST API in `abap/src/`, reached
 7. Simulate with a missing bank, then verify no BNKA/vendor/request-log change was committed. Simulate with each RCT/CIS setup; the withholding-tax mapping is still a `VERIFY IN DEV` integration gap and must be completed/validated before go-live.
 8. Upload a synthetic PDF, verify GOS in XK03, force an attachment error and check HTTP/business error reporting. The REST attachment route must not report success on a failed result.
 9. Inject a failure before the single commit and verify neither the vendor nor the request-log record persists. Repeat and run two concurrent calls; confirm one vendor number.
+10. Create a synthetic vendor through `VOB_ECC`, then call `POST /vendors/{lifnr}/confirm` through `VOB_ECC_CONFIRM`. Verify the SAP user is the separate confirmer, FK08 applies the pending changes, and `GET /vendors/{lifnr}/confirmation` returns true only after both LFA1 and the selected LFB1 scope are confirmed. Exercise the confirmation-only retry after a simulated confirmation failure; it must not call vendor creation again.
 
 ## Local verification limits
 

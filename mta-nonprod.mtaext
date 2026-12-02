@@ -7,3 +7,4 @@ modules:
     properties:
       VOB_ENVIRONMENT: nonprod
       VOB_ALLOW_TEST_MAILBOX: true
+      VOB_ENABLE_SYNTHETIC_DATA: true

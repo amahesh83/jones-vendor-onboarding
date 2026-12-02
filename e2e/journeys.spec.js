@@ -1,7 +1,7 @@
 'use strict'
 const { test } = require('@playwright/test')
 const H = require('./helpers')
-const { expect, login, post, mails, invite, openVendor, fillVendor, upload, submit, detail, approve, throughFinance, prepared } = H
+const { expect, login, mails, invite, openVendor, fillVendor, upload, submit, detail, approve, throughFinance, prepared } = H
 test.beforeEach(async ({ context }, info) => {
   // Distinct local proxy client addresses preserve the real limiter across isolated sessions.
   await context.setExtraHTTPHeaders({ 'x-forwarded-for': `127.0.1.${info.testId.length + info.line}` })
@@ -137,7 +137,9 @@ test('09 SAP error, finance correction, retry and idempotency', async ({ page })
   await expect.poll(async () => (await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()).request.status).toBe('SAP_ERROR')
   await detail(page, r.ID, 'adam'); await page.locator('#fCreateBank').check(); await page.locator('#retry').click()
   await expect.poll(async () => (await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()).request.status).toBe('CREATED')
-  const again = await post(page, `/requests/${r.ID}/retry`); expect(again.result).toBe('ALREADY_CREATED')
+  const again = await page.request.post(`/api/internal/requests/${r.ID}/retry`, { data: {}, headers: { 'x-requested-with': 'VOB' } })
+  expect(again.status()).toBe(409)
+  expect((await again.json()).error.code).toBe('ECC_VENDOR_EXISTS')
 })
 test('10 expired invite shows guidance; requester resends', async ({ page }) => {
   await login(page)
@@ -261,4 +263,98 @@ test('15 route editor, tester and Finance-owned call-back journey', async ({ pag
     await expect(page.locator('.process-flow')).toContainText('Your saved route')
     await expect(page.locator('.process-flow')).toContainText('Route: Requester → Finance')
   } finally { await save(cfg.approvalRoutes) }
+})
+
+test('16 IE fully contracted out supplier: required records, approvals and confirmation', async ({ page }) => {
+  const r = await prepared(page, { accountType: 'YBVE', companyName: `Synthetic YBVE ${Date.now()} Ltd` })
+  const vendor = await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()
+  expect(vendor.request.accountType).toBe('YBVE')
+  expect(vendor.documents.map(d => d.docType)).toEqual(expect.arrayContaining(['BANK_LETTER', 'TAX_CLEARANCE', 'INSURANCE', 'SAFETY', 'SUBCONTRACT']))
+  await throughFinance(page, r.ID, true)
+  await page.locator('#approve').click()
+  await expect.poll(async () => (await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()).request.status).toBe('CREATED')
+  const result = await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()
+  expect(result.request.sapVendorNumber).toMatch(/^800\d{3}$/)
+  expect(result.request.sapConfirmedAt).toBeTruthy()
+  expect(result.events.map(e => e.event)).toEqual(expect.arrayContaining(['SAP_VENDOR_CREATED', 'SAP_SENSITIVE_CONFIRMED', 'CREATED']))
+})
+
+test('17 IE supply of personnel supplier: RCT and subcontractor documents', async ({ page }) => {
+  const r = await prepared(page, { accountType: 'YBSP', companyName: `Synthetic IE YBSP ${Date.now()} Ltd` })
+  const vendor = await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()
+  expect(vendor.request.accountType).toBe('YBSP')
+  expect(vendor.data.rctNumber).toBeTruthy()
+  expect(vendor.documents.map(d => d.docType)).toEqual(expect.arrayContaining(['BANK_LETTER', 'TAX_CLEARANCE', 'INSURANCE', 'SAFETY', 'SUBCONTRACT']))
+  await throughFinance(page, r.ID, true)
+  await page.locator('#approve').click()
+  await expect.poll(async () => (await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()).request.status).toBe('CREATED')
+  const result = await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()
+  expect(result.request.sapVendorNumber).toMatch(/^700\d{3}$/)
+  expect(result.request.sapConfirmedAt).toBeTruthy()
+})
+
+test('18 IE02 mock company code: admin enablement, transfer and confirmation', async ({ page }) => {
+  await login(page, 'adam')
+  const setEnabled = async active => {
+    await login(page, 'adam')
+    const response = await page.request.put('/api/internal/admin/config/CompanyCodes', {
+      data: { code: 'IE02', name: 'H. A. O\'Neil Limited (test company code)', purchasingOrg: '0002', active },
+      headers: { 'x-requested-with': 'VOB' },
+    })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+  try {
+    await setEnabled(true)
+    const r = await prepared(page, { companyCode: 'IE02', companyName: `Synthetic IE02 ${Date.now()} Ltd` })
+    await throughFinance(page, r.ID)
+    await page.locator('#approve').click()
+    await expect.poll(async () => (await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()).request.status).toBe('CREATED')
+    const result = await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()
+    expect(result.request.companyCode).toBe('IE02')
+    expect(result.request.sapVendorNumber).toMatch(/^100\d{3}$/)
+    expect(result.request.sapConfirmedAt).toBeTruthy()
+  } finally { await setEnabled(false) }
+})
+
+test('19 SAP confirmation failure keeps vendor number and retry never recreates it', async ({ page }) => {
+  const r = await prepared(page, { companyName: `SAPFAIL-CONFIRM ${Date.now()} Ltd` })
+  await throughFinance(page, r.ID)
+  await page.locator('#approve').click()
+  await login(page, 'adam')
+  await expect.poll(async () => (await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()).request.status).toBe('CONFIRMATION_ERROR')
+  const before = await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()
+  expect(before.request.sapVendorNumber).toMatch(/^100\d{3}$/)
+  expect(before.request.sapConfirmedAt).toBeFalsy()
+  expect((await mails(page, r.ID)).filter(m => ['createdVendor', 'createdRequester'].includes(m.template))).toHaveLength(0)
+  await detail(page, r.ID, 'adam')
+  await expect(page.locator('#retry')).toContainText('confirmation only')
+  await page.locator('#retry').click()
+  await expect.poll(async () => (await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()).request.status).toBe('CONFIRMATION_ERROR')
+  const after = await (await page.request.get(`/api/internal/requests/${r.ID}`)).json()
+  expect(after.request.sapVendorNumber).toBe(before.request.sapVendorNumber)
+  expect(after.events.map(e => e.event)).toContain('SAP_CONFIRMATION_RETRY')
+  const denied = await page.request.post(`/api/internal/requests/${r.ID}/approve`, { data: {}, headers: { 'x-requested-with': 'VOB' } })
+  expect([403, 409]).toContain(denied.status())
+})
+
+test('20 guided business test generates a unique invite and guides the vendor step', async ({ page, context }) => {
+  await login(page)
+  await page.goto('/internal/')
+  await page.locator('#guidedTest').click()
+  await expect(page.locator('#iCo')).toHaveValue(/^Demo /)
+  await expect(page.locator('#iEmail')).toHaveValue(/@example\.test$/)
+  await expect(page.locator('#fillInvite')).toHaveClass(/guide-focus/)
+  await page.locator('[data-at="YBVE"]').click()
+  const response = page.waitForResponse(r => r.url().endsWith('/api/internal/requests') && r.request().method() === 'POST')
+  await page.locator('#iGo').click()
+  const request = await (await response).json()
+  await expect(page.locator('.guided-note').filter({ hasText: 'vendor step' })).toBeVisible()
+  const vendorPage = await context.newPage()
+  await vendorPage.goto(request.devLink)
+  await expect(vendorPage.locator('.guided-note')).toContainText('request the code')
+  await expect(vendorPage.locator('#send')).toHaveClass(/guide-focus/)
+  await vendorPage.close()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await page.locator('#endGuidedTest').click()
+  await expect(page.locator('.guided-note')).toHaveCount(0)
 })

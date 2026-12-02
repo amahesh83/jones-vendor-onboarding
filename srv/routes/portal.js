@@ -9,6 +9,7 @@ const { fail } = require('../lib/util')
 const { handle, sendError, rateLimit, clientIp } = require('./http')
 
 const router = express.Router()
+router.get('/demo-tools', (req, res) => res.json({ enabled: require('../lib/demo-examples').syntheticDataEnabled() }))
 router.post('/demo-fill', handle(async req => {
   require('../lib/demo-examples').assertEnabled()
   const s = await withSession(req, true)
