@@ -13,15 +13,15 @@ const { SapBusinessError, SapTransientError } = require('./errors')
 
 const RANGES = { YBIV: 100000, YBCS: 600000, YBSP: 700000, YBVE: 800000 }
 
-let vendors, byRequest, attachments
+let vendors, byRequest, attachments, confirmed
 
 function seedVendors () {
   return [
     { vendorNumber: '100001', accountGroup: 'YBIV', name: 'Existing Supplies Ltd', city: 'Dublin 2', postCode: 'D02 X285', country: 'IE', vatNumber: 'IE6388047V', iban: V.makeIban('IE', 'AIBK93115299887766') },
-    { vendorNumber: '100002', accountGroup: 'YBIV', name: 'Kilkenny Steel Fabrication Ltd', city: 'Kilkenny', postCode: 'R95 E2X3', country: 'IE', vatNumber: 'IE9876543W', iban: V.makeIban('IE', 'BOFI90001712345678') },
-    { vendorNumber: '600001', accountGroup: 'YBCS', name: 'Brennan Engineering Consultancy Ltd', city: 'Cork', postCode: 'T12 X70A', country: 'IE', vatNumber: 'IE3333333H', iban: V.makeIban('IE', 'AIBK93208611111111') },
+    { vendorNumber: '100002', accountGroup: 'YBIV', name: 'Kilkenny Steel Fabrication Ltd', city: 'Kilkenny', postCode: 'R95 E2X3', country: 'IE', vatNumber: 'IE9876543H', iban: V.makeIban('IE', 'BOFI90001712345678') },
+    { vendorNumber: '600001', accountGroup: 'YBCS', name: 'Brennan Engineering Consultancy Ltd', city: 'Cork', postCode: 'T12 X70A', country: 'IE', vatNumber: 'IE3333333M', iban: V.makeIban('IE', 'AIBK93208611111111') },
     { vendorNumber: '700001', accountGroup: 'YBSP', name: 'Northside Labour Services Ltd', city: 'Belfast', postCode: 'BT1 5GS', country: 'GB', vatNumber: 'GB123456789', iban: V.makeIban('GB', 'NWBK60161331926819') },
-    { vendorNumber: '800001', accountGroup: 'YBVE', name: 'Atlantic Mechanical Contractors Ltd', city: 'Galway', postCode: 'H91 TK33', country: 'IE', vatNumber: 'IE8222222K', iban: V.makeIban('IE', 'BOFI90120922222222') },
+    { vendorNumber: '800001', accountGroup: 'YBVE', name: 'Atlantic Mechanical Contractors Ltd', city: 'Galway', postCode: 'H91 TK33', country: 'IE', vatNumber: 'IE8222222C', iban: V.makeIban('IE', 'BOFI90120922222222') },
   ]
 }
 
@@ -29,6 +29,7 @@ function reset () {
   vendors = new Map(seedVendors().map(v => [v.vendorNumber, v]))
   byRequest = new Map()
   attachments = new Map()
+  confirmed = new Set()
 }
 reset()
 
@@ -37,6 +38,23 @@ const delay = ms => new Promise(r => setTimeout(r, ms))
 async function ping () {
   await delay(120)
   return { ok: true, system: 'MOCK', client: '300', release: '750', user: 'VOB_TECH', messages: [{ type: 'S', text: 'Connected to the mock SAP system (no real SAP).' }] }
+}
+
+async function lookups ({ country = 'IE', companyCode = 'IE01', bankKey = '' } = {}) {
+  return {
+    source: 'MOCK',
+    companyCodes: [{ code: 'IE01', name: "H. A. O'Neil Limited", country: 'IE', currency: 'EUR' }, { code: 'IE02', name: "H. A. O'Neil Limited (test company code)", country: 'IE', currency: 'EUR' }],
+    purchasingOrgs: [{ code: '0002', name: 'Jones Eng Ltd Purc', companyCode: 'IE01' }, { code: '0002', name: 'Jones Eng Ltd Purc (IE02 test)', companyCode: 'IE02' }],
+    banks: bankKey ? [{ country, bankKey, name: 'Synthetic mock bank key', swift: '' }] : [],
+    // These fixtures are intentionally synthetic and exist only for demo/test
+    // workflows. Production defaults are read from the connected ECC system.
+    reconAccounts: { companyCode, totalVendors: 1, uniform: true, defaultAccount: '9999999999', accounts: [{ account: '9999999999', count: 1 }], paymentMethods: [{ value: 'T', description: 'Bank transfer', vendorCount: 0 }], paymentTerms: [{ code: 'NT60', description: 'Net due in 60 days' }], sortKeys: [{ value: '001', vendorCount: 1 }], sortKeyUniform: true, sortKeyDefault: '001', duplicateInvoiceValues: [{ value: 'X', vendorCount: 1 }], duplicateInvoiceUniform: true, duplicateInvoiceDefault: true },
+    purchasingDefaults: { purchasingOrg: '0002', totalVendors: 1, paymentTerms: [{ value: 'NT30', count: 1 }], currencies: [{ value: 'EUR', count: 1 }], grBasedIvUniform: true, grBasedIvDefault: true, automaticPoUniform: true, automaticPoDefault: true },
+  }
+}
+
+async function companyCodes () {
+  return { source: 'MOCK', companyCodes: [{ code: 'IE01', name: "H. A. O'Neil Limited", country: 'IE', currency: 'EUR' }, { code: 'IE02', name: "H. A. O'Neil Limited (test company code)", country: 'IE', currency: 'EUR' }] }
 }
 
 async function duplicates ({ name, postCode, vatNumber, iban }) {
@@ -72,7 +90,16 @@ async function createVendor (payload) {
   await delay(250)
   const existing = byRequest.get(payload.requestId)
   if (existing && !payload.testRun) {
+    if (!vendors.has(existing)) {
+      if (!payload.recoverMissingVendor) throw new SapBusinessError([{ type: 'E', text: 'Request log points to a missing vendor; recovery is required.' }])
+    } else {
     return { result: 'ALREADY_CREATED', vendorNumber: existing, messages: [{ type: 'S', text: `Vendor ${existing} already exists for ${payload.requestId}` }] }
+    }
+  }
+  if (payload.recoverMissingVendor && !payload.testRun) {
+    const found = await duplicates({ name: [payload.central.name1, payload.central.name2].filter(Boolean).join(' '), postCode: payload.central.postCode, vatNumber: payload.central.vatNumber, iban: payload.bank.iban })
+    const taxMatch = [...vendors.values()].some(v => payload.central.companyRegNo && v.country === payload.central.country && v.payload?.central.companyRegNo === payload.central.companyRegNo)
+    if (found.matches.length || taxMatch) throw new SapBusinessError([{ type: 'E', text: 'A matching vendor is already present in ECC. Make changes directly in ECC; reprocessing is blocked.' }])
   }
   const msgs = check(payload)
   if (msgs.some(m => m.type === 'E')) throw new SapBusinessError(msgs)
@@ -98,6 +125,24 @@ async function getVendor (lifnr) {
   return { vendorNumber: v.vendorNumber, accountGroup: v.accountGroup, name: v.name, city: v.city, country: v.country, attachments: (attachments.get(lifnr) || []).map(a => a.fileName) }
 }
 
+async function confirmVendor (lifnr, proof) {
+  await delay(50)
+  if (!vendors.has(lifnr)) throw new SapBusinessError([{ type: 'E', id: 'VOB', number: 'MISSING', text: `Vendor ${lifnr} was not found for confirmation.` }])
+  if (!proof?.requestId || !/^[a-f\d]{64}$/.test(proof.payloadSha256 || '')) throw new SapBusinessError([{ type: 'E', id: 'VOB', number: 'PROOF', text: 'The approved creation fingerprint is missing.' }])
+  const savedPayload = vendors.get(lifnr).payload
+  if (savedPayload?.confirmationFingerprint !== proof.payloadSha256 || savedPayload?.requestId !== proof.requestNumber || savedPayload?.vobRequestId !== proof.requestId || savedPayload?.companyCode !== proof.companyCode) throw new SapBusinessError([{ type: 'E', id: 'VOB', number: 'PROOF', text: 'The request identity or creation fingerprint does not match the SAP request record.' }])
+  if (/SAPFAIL-CONFIRM/i.test(vendors.get(lifnr).name)) throw new SapBusinessError([{ type: 'E', id: 'VOB', number: 'CONFIRM', text: 'Mock SAP standard sensitive-field confirmation failed; vendor creation remains saved.' }])
+  confirmed.add(lifnr)
+  return { result: 'CONFIRMED', vendorNumber: lifnr }
+}
+
+async function getConfirmation (lifnr, proof) {
+  await delay(30)
+  const savedPayload = vendors.get(lifnr)?.payload
+  if (!savedPayload || savedPayload.confirmationFingerprint !== proof?.payloadSha256 || savedPayload.requestId !== proof.requestNumber || savedPayload.vobRequestId !== proof.requestId || savedPayload.companyCode !== proof.companyCode) return { vendorNumber: lifnr, sensitiveChangesConfirmed: false }
+  return { vendorNumber: lifnr, sensitiveChangesConfirmed: confirmed.has(lifnr) }
+}
+
 async function addAttachment (lifnr, { fileName, mimeType, contentBase64 }) {
   if (!vendors.has(lifnr)) throw new SapBusinessError([{ type: 'E', text: `Vendor ${lifnr} not found` }])
   const list = attachments.get(lifnr) || []
@@ -106,4 +151,4 @@ async function addAttachment (lifnr, { fileName, mimeType, contentBase64 }) {
   return { ok: true, messages: [{ type: 'S', text: `${fileName} attached to vendor ${lifnr}` }] }
 }
 
-module.exports = { kind: 'mock', ping, duplicates, createVendor, getVendor, addAttachment, reset, _vendors: () => vendors }
+module.exports = { kind: 'mock', ping, lookups, companyCodes, duplicates, createVendor, getVendor, confirmVendor, getConfirmation, addAttachment, reset, _vendors: () => vendors }

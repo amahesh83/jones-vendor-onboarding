@@ -20,6 +20,9 @@ modules:
       disk-quota: 1024M
     properties:
       NODE_ENV: production
+      # Fail closed. Only mta-nonprod.mtaext opts the test mailbox in.
+      VOB_ENVIRONMENT: production
+      VOB_ALLOW_TEST_MAILBOX: false
     build-parameters:
       builder: npm-ci
     provides:

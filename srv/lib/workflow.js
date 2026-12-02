@@ -34,6 +34,8 @@ const STATUS_INFO = {
   RETURNED: { label: 'Sent back to vendor', tone: 'warning', open: true, vendor: 'Changes needed' },
   CREATING: { label: 'Creating in SAP', tone: 'progress', open: true, vendor: 'Under review' },
   SAP_ERROR: { label: 'SAP error', tone: 'error', open: true, vendor: 'Under review' },
+  CONFIRMATION_PENDING: { label: 'SAP confirmation pending', tone: 'warning', open: true, vendor: 'Under review' },
+  CONFIRMATION_ERROR: { label: 'SAP confirmation needs attention', tone: 'error', open: true, vendor: 'Under review' },
   CREATED: { label: 'Created in SAP', tone: 'success', open: false, vendor: 'Account created' },
   REJECTED: { label: 'Rejected', tone: 'neutral', open: false, vendor: 'Not approved' },
   CANCELLED: { label: 'Cancelled', tone: 'neutral', open: false, vendor: 'Cancelled' },

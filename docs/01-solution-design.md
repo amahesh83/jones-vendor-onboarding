@@ -298,7 +298,7 @@ Codex must keep the SAP targets **configurable** where marked ⚙. Items marked 
 | Sub-contractor documents | Uploads per config | Required for YBCS/YBSP/YBVE (⚙, Q11) | GOS attachments on `LFA1` | |
 | Vendor print name / signature / date | Declaration: tick + typed name; date and IP recorded | Required | n/a (stored in the app and the PDF) | |
 | Internal sign-offs | Workflow steps with timestamps | n/a | `ZVOB_REQLOG` + PDF | `Created By` = technical user; approvers in the audit trail |
-| — (internal) | Reconciliation account, payment methods, WHT type/code, purchasing org, GR-based IV flag | Defaults from config per account group | `LFB1-AKONT`, `LFB1-ZWELS`, `LFBW`, `LFM1` (`EKORG`, `WEBRE`) | Set or confirmed by the FC |
+| — (internal) | Reconciliation account, payment methods, WHT type/code, purchasing org, GR-based IV and automatic PO flags | Read-only SAP usage aggregates; default only if unanimous | `LFB1-AKONT`, `LFB1-ZWELS`, `LFBW`, `LFM1` (`EKORG`, `ZTERM`, `WAERS`, `WEBRE`, `KZAUT`) | Set or confirmed by the FC; LFM1 fields require DEV verification |
 
 ### 7.2 Help text (from page 2)
 - **Material Supplier**: supplies or transports material, equipment or parts to or from site only.
@@ -316,7 +316,7 @@ Codex must keep the SAP targets **configurable** where marked ⚙. Items marked 
 | Account types | Code, label, help text, sub-contractor flag, required documents, default reconciliation account per company code, default WHT type |
 | Payment terms | `30EOM`/`60EOM`/`90EOM` → SAP `ZTERM` per company code; approvals now come from ApprovalRoutes |
 | Currencies | ISO list; default per country |
-| Document types | Bank letter (all), tax clearance, insurance, safety statement, RCT1 (Q11), sub-contract agreement; required per account type; needs a valid-until date |
+| Document types | Bank letter (all), tax clearance, insurance, safety statement, RCT1 (Q11), sub-contract agreement; admins configure whether each is required by supplier type and country, and whether it needs a valid-until date. Requirements are snapshotted when an invitation is created so later admin edits affect new invitations only. |
 | Withholding tax | Per company code + country + account type: WHT type and allowed codes (e.g. RCT 0/20/35 %) |
 | Approval routes | Priority, conditions, ordered steps, active flag, bank-check mode; see §6 and ADR-003 |
 | Approver directory | Role → notification email list |
@@ -333,6 +333,11 @@ The CAP SAP adapter calls a JSON REST API. In production it is served by the ABA
 | Method + path | Purpose | Notes |
 |---|---|---|
 | `GET /ping` | Connection test | Returns system, client, release, user |
+| `GET /lookups/companies` | SAP company-code list and descriptions (`T001`) | VOB displays only company codes that are also enabled in its `CompanyCodes` configuration |
+| `GET /lookups/purchasing-orgs` | Purchasing org list (`T024E`) | Read-only; confirm description/company assignment in ECC DEV before using |
+| `GET /lookups/banks/{country}/{bankKey}` | Exact bank-key/name/SWIFT lookup (`BNKA`) by country and key | Exact query only; does not download a country's full bank directory or return bank-account details |
+| `GET /lookups/recon-accounts/{companyCode}` | Usage aggregates for `LFB1-AKONT`, `ZWELS`, `ZTERM` | A default is returned only when one nonblank value covers every vendor company-code row; otherwise values are suggestions and Finance selects one |
+| `GET /lookups/purchasing-defaults/{porg}` | Usage aggregates for `LFM1-ZTERM`, `WAERS`, `WEBRE`, `KZAUT` | Flag defaults are only suggested when one value covers every vendor row for that org |
 | `POST /duplicates` | Duplicate check | `{companyCode, name, postCode, country, vatNumber, iban}` → `{matches:[{vendorNumber, name, city, matchedOn:[VAT|IBAN|NAME_POSTCODE], blocked}]}` |
 | `POST /vendors` with `testRun: true` | SAP simulation | No commit; returns SAP messages |
 | `POST /vendors` | Create | Idempotent on `requestId` (`VOB-YYYY-NNNNN`); returns `CREATED` or `ALREADY_CREATED` + `vendorNumber` |
@@ -347,7 +352,7 @@ The CAP SAP adapter calls a JSON REST API. In production it is served by the ABA
 - `ZCL_VOB_REST_HANDLER` (`IF_HTTP_EXTENSION`): routing and JSON via `/UI2/CL_JSON` (fallback: sXML).
 - `ZCL_VOB_VENDOR_SERVICE`: builds `VMDS_EI_MAIN` (central, address, bank, company code IE01, withholding tax, purchasing org). Calls `VMD_EI_API=>MAINTAIN_BAPI` with `IV_TEST_RUN`/`IV_COLLECT_MESSAGES`, then `COMMIT WORK AND WAIT` only when there are no errors. Internal numbering per account group (`VMD_EI_API=>GET_NUMBER` VERIFY IN DEV).
 - `ZCL_VOB_DUPLICATE_CHECK`: LFA1/LFBK/TIBAN reads through an interface so ABAP Unit can use test doubles.
-- Bank master: create the missing `BNKA` entry with `BAPI_BANK_CREATE` (only when config allows).
+- Bank master: check `BNKA` live before simulation; `BANKL` is never filled from BIC/SWIFT. `BAPI_BANK_CREATE` is a separate opt-in action only when config allows.
 - GOS: `SO_DOCUMENT_INSERT_API1` + `BINARY_RELATION_CREATE_COMMIT` on object type `LFA1`.
 - Table `ZVOB_REQLOG` (request ID → LIFNR, status, payload hash, timestamps) for idempotency and traceability.
 - Technical user with minimal authorisations: `F_LFA1_APP`, `F_LFA1_GRP` (four groups only), `F_LFA1_BUK` (IE01), `M_LFM1_EKO`, `F_BNKA_MAN`, GOS. Basis confirms. The Cloud Connector exposes only the path `/sap/zvob/v1/`.
@@ -388,7 +393,7 @@ The CAP SAP adapter calls a JSON REST API. In production it is served by the ABA
 |---|---|---|
 | Q1 | SAP payment-term keys for 30/60/90 days EOM in IE01 | `Z030`/`Z060`/`Z090` placeholders |
 | Q2 | Reconciliation account per account group (IE01) | Placeholder `0000000000` per group |
-| Q3 | Purchasing org(s) for IE01; is purchasing data created at creation time (central XK01)? | Yes, one purchasing org placeholder |
+| Q3 | Purchasing org(s) for IE01; is purchasing data created at creation time (central XK01)? | Confirmed by project owner 2026-11-30: use purchasing org `0002` for IE01 |
 | Q4 | Default payment method(s) (`ZWELS`) | Placeholder |
 | Q5 | WHT types/codes for RCT (0/20/35 %) and CIS; who sets them | FC selects from config |
 | Q6 | Where CRO, RCT and UTR numbers are stored today (check existing vendors in XK03) | Configurable field mapping |

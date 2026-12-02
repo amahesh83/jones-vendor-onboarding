@@ -51,5 +51,5 @@ cf deploy gen/vob.mtar
 - [ ] Admin → Configuration → Approver directory has at least one verified real recipient for Purchasing, Procurement, Bank Check, Finance and Admin; no missing-recipient warning remains
 - [ ] Staff UI saves still work after the App Router session times out. The UI re-fetches the CSRF token on `403 x-csrf-token: Required` and retries once; verify this with real XSUAA login
 - [ ] Run `npm run build:cap` to compile HANA/service content and stage the plain app assets; verify app/ and the FIN-010 template exist under gen/srv before MTA packaging
-- [ ] Demo fill controls absent, and `/api/dev/example` plus `/api/portal/demo-fill` return 404 in the production profile
+- [ ] Synthetic form-fill controls are available only in local dev-auth or when both `VOB_ENVIRONMENT=nonprod` and `VOB_ENABLE_SYNTHETIC_DATA=true`; `/api/portal/demo-fill` requires a valid vendor OTP session. Production must not receive the non-production extension.
 - [ ] Use Node.js 24; MTA packaging needs the MBT binary and GNU make (available on the Linux CI runner). A successful CAP build alone is not a completed MTA archive

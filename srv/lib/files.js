@@ -27,15 +27,37 @@ function inspect ({ fileName, content }) {
   return { buffer: buf, mimeType: type.mime, fileName: safeName, size: buf.length, sha256: sha256(buf.toString('base64')) }
 }
 
+// CAP's requires key is deployment configuration; a CF managed-service
+// binding, however, is also exposed through VCAP_SERVICES under its service
+// label and instance name. Resolve either shape without ever logging secrets.
+function resolveScannerCredentials ({ requires = cds.env.requires, vcapServices = process.env.VCAP_SERVICES } = {}) {
+  const direct = requires?.['malware-scanner']?.credentials || requires?.['vob-malware-scanner']?.credentials
+  if (direct?.uri) return direct
+
+  let vcap
+  try { vcap = typeof vcapServices === 'string' ? JSON.parse(vcapServices || '{}') : vcapServices || {} } catch { return undefined }
+  for (const [label, services] of Object.entries(vcap)) {
+    if (!Array.isArray(services)) continue
+    const binding = services.find(s => s.name === 'vob-malware-scanner' || label === 'malware-scanner')
+    if (binding?.credentials?.uri) return binding.credentials
+  }
+  return undefined
+}
+
+function scannerUrl (uri) {
+  const base = /^[a-z][a-z\d+.-]*:/i.test(uri) ? uri : `https://${uri}`
+  return new URL('/scan', base)
+}
+
 async function scan (buffer) {
   const kind = cds.env.requires?.vob?.scanner || 'mock'
   if (kind === 'mock') {
     if (isProduction() && !cds.env.requires?.vob?.allowMocksInProduction) throw new Error('The mock malware scanner must not run in production.')
     return buffer.includes(Buffer.from(EICAR)) ? 'INFECTED' : 'CLEAN'
   }
-  const creds = cds.env.requires?.['malware-scanner']?.credentials
+  const creds = resolveScannerCredentials()
   if (!creds?.uri) throw new Error('No SAP Malware Scanning Service binding found.')
-  const res = await fetch(new URL('/scan', creds.uri), {
+  const res = await fetch(scannerUrl(creds.uri), {
     method: 'POST',
     headers: { authorization: 'Basic ' + Buffer.from(`${creds.username}:${creds.password}`).toString('base64'), 'content-type': 'application/octet-stream' },
     body: buffer,
@@ -45,4 +67,4 @@ async function scan (buffer) {
   return out.malwareDetected ? 'INFECTED' : 'CLEAN'
 }
 
-module.exports = { inspect, scan, MAX_BYTES, EICAR }
+module.exports = { inspect, scan, resolveScannerCredentials, scannerUrl, MAX_BYTES, EICAR }
