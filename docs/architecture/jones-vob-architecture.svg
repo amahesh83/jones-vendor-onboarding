@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 1035" role="img" aria-labelledby="arch-title arch-desc" font-family="Segoe UI, Arial, sans-serif">
+<title id="arch-title">Jones Vendor Onboarding technical architecture</title><desc id="arch-desc">Staff and vendor traffic enters through App Router. SAP CAP handles sessions, submissions and approvals, persists to HANA, scans documents and sends notifications. A durable job calls ECC via BTP and Cloud Connector. Creation and confirmation are read back before completion.</desc>
+<defs>
+<marker id="arrow-data" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#365d79"/></marker>
+<marker id="arrow-auth" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#7650a5"/></marker>
+<marker id="arrow-store" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#087968"/></marker>
+<marker id="arrow-external" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#9b591b"/></marker>
+</defs>
+<rect x="0" y="0" width="1536" height="1035" rx="0" fill="#f8fafc" stroke="none" />
+<rect x="0" y="0" width="1536" height="79" rx="0" fill="#112940" stroke="none" />
+<text x="27" y="30" font-size="13" fill="#89e5d5" font-weight="750" text-anchor="start" letter-spacing="2">JONES VENDOR ONBOARDING</text>
+<text x="27" y="60" font-size="26" fill="#ffffff" font-weight="650" text-anchor="start" >Technical architecture and data flow</text>
+<text x="1504" y="31" font-size="13" fill="#b8d0e5" font-weight="700" text-anchor="end" letter-spacing="1.3">FIN-010  /  CAP ON SAP BTP</text>
+<text x="1504" y="58" font-size="14" fill="#ffffff" font-weight="500" text-anchor="end" >Repository snapshot · build/v1 @ 95b2959 · 8 Dec 2026</text>
+<rect x="20" y="97" width="230" height="650" rx="18" fill="#f0f4f8" stroke="#d8e1eb" /><text x="37" y="124" font-size="13" fill="#415b74" font-weight="700" text-anchor="start" letter-spacing="1.2">USERS &amp; IDENTITY</text>
+<path d="M293 97 H1205 Q1223 97 1223 115 V401 H963 V540 H1223 V729 Q1223 747 1205 747 H293 Q275 747 275 729 V115 Q275 97 293 97 Z" fill="#edf4fa" stroke="#c2d5e6"/>
+<text x="292" y="124" font-size="13" fill="#415b74" font-weight="700" text-anchor="start" letter-spacing="1.2">SAP BTP  /  CLOUD FOUNDRY</text>
+<rect x="964" y="401" width="259" height="139" rx="13" fill="#f6f0fc" stroke="#ddcfee" />
+<rect x="522" y="128" width="352" height="612" rx="18" fill="#f8fcfb" stroke="#a9cec7" /><text x="539" y="155" font-size="13" fill="#415b74" font-weight="700" text-anchor="start" letter-spacing="1.2">VOB-SRV  /  SAP CAP · NODE.JS</text>
+<rect x="1253" y="97" width="263" height="650" rx="18" fill="#faf4eb" stroke="#e6cdb1" /><text x="1270" y="124" font-size="13" fill="#415b74" font-weight="700" text-anchor="start" letter-spacing="1.2">ON-PREMISES  /  SAP ECC</text>
+<text x="1279" y="170" font-size="14" fill="#765021" font-weight="500" text-anchor="start" >ECC 6.0 EHP8  ·  ABAP 7.50</text>
+<text x="1279" y="201" font-size="16" fill="#182e42" font-weight="700" text-anchor="start" >Create and confirm use</text>
+<text x="1279" y="224" font-size="16" fill="#182e42" font-weight="700" text-anchor="start" >separate SAP identities.</text>
+<text x="978" y="420" font-size="12" fill="#634a90" font-weight="700" text-anchor="start" letter-spacing="0.6">MICROSOFT  /  EXTERNAL SERVICE</text>
+<g class="wire" data-edge="staff-in"><path d="M232 200 H260 V326 H300" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="vendor-in"><path d="M232 346 H300" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="report-in"><path d="M232 492 H260 V370 H300" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="federate"><path d="M232 646 H300" fill="none" stroke="#7650a5" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-auth)"/>
+<rect x="244.5" y="621" width="45.0" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="267" y="633" font-size="11.5" fill="#7650a5" font-weight="700" text-anchor="middle" >Trust</text>
+</g>
+<g class="wire" data-edge="identity"><path d="M390 606 V386" fill="none" stroke="#7650a5" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-auth)"/>
+<rect x="354.3" y="520" width="71.4" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="390" y="532" font-size="11.5" fill="#7650a5" font-weight="700" text-anchor="middle" >Staff SSO</text>
+</g>
+<g class="wire" data-edge="staff-api"><path d="M480 326 H509 V196 H542" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="portal-api"><path d="M480 346 H542" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="staff-run"><path d="M586 239 V269 H524 V451 H542" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="vendor-run"><path d="M698 389 V426" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="staff-reads"><path d="M854 196 H970" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+<rect x="889.5" y="170" width="45.0" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="912" y="182" font-size="11.5" fill="#087968" font-weight="700" text-anchor="middle" >Reads</text>
+</g>
+<g class="wire" data-edge="upload"><path d="M854 346 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+<rect x="862.8" y="321" width="38.4" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="882" y="333" font-size="11.5" fill="#9b591b" font-weight="700" text-anchor="middle" >Scan</text>
+</g>
+<g class="wire" data-edge="persist"><path d="M854 461 H923 V233 H970" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+</g>
+<g class="wire" data-edge="worker-store"><path d="M854 589 H942 V250 H970" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+</g>
+<g class="wire" data-edge="notify"><path d="M854 480 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+</g>
+<g class="wire" data-edge="complete"><path d="M854 606 H956 V508 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+</g>
+<g class="wire" data-edge="queue"><path d="M680 516 V546" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+</g>
+<g class="wire" data-edge="sim"><path d="M854 501 H878 V668 H854" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="work-call"><path d="M698 628 V655" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="sap-out"><path d="M854 690 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+<rect x="892.8" y="665" width="38.4" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="912" y="677" font-size="11.5" fill="#9b591b" font-weight="700" text-anchor="middle" >REST</text>
+</g>
+<g class="wire" data-edge="tunnel"><path d="M1203 690 H1279" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+</g>
+<g class="wire" data-edge="ecc-write"><path d="M1388 632 V553" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+<rect x="1342.4" y="583" width="91.19999999999999" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="1388" y="595" font-size="11.5" fill="#9b591b" font-weight="700" text-anchor="middle" >Write / read</text>
+</g>
+<g class="wire" data-edge="portal-store"><path d="M816 303 V284 H1014 V257" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+</g>
+<g class="wire" data-edge="portal-mail"><path d="M854 373 H898 V443 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+</g>
+<g class="node" data-node="staff">
+<rect x="38" y="160" width="194" height="80" rx="13" fill="#f4f7fb" stroke="#3a516b" class="node-border" stroke-width="1.3"/>
+<rect x="49" y="173" width="4" height="17" rx="2" fill="#3a516b" stroke="none" />
+<text x="60" y="187" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Jones staff</text>
+<text x="53" y="209" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Requesters &amp; reviewers</text>
+<text x="53" y="227" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff browser · HTTPS</text>
+</g>
+<g class="node" data-node="vendor">
+<rect x="38" y="306" width="194" height="80" rx="13" fill="#f4f7fb" stroke="#3a516b" class="node-border" stroke-width="1.3"/>
+<rect x="49" y="319" width="4" height="17" rx="2" fill="#3a516b" stroke="none" />
+<text x="60" y="333" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >External vendor</text>
+<text x="53" y="355" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Invite link + email passcode</text>
+<text x="53" y="373" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Guided vendor browser</text>
+</g>
+<g class="node" data-node="report">
+<rect x="38" y="452" width="194" height="80" rx="13" fill="#f4f7fb" stroke="#3a516b" class="node-border" stroke-width="1.3"/>
+<rect x="49" y="465" width="4" height="17" rx="2" fill="#3a516b" stroke="none" />
+<text x="60" y="479" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Reporting clients</text>
+<text x="53" y="501" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Authorised read-only access</text>
+<text x="53" y="519" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >OData V4</text>
+</g>
+<g class="node" data-node="idp">
+<rect x="38" y="606" width="194" height="80" rx="13" fill="#f4f7fb" stroke="#3a516b" class="node-border" stroke-width="1.3"/>
+<rect x="49" y="619" width="4" height="17" rx="2" fill="#3a516b" stroke="none" />
+<text x="60" y="633" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Jones identity</text>
+<text x="53" y="655" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Entra ID → SAP IAS</text>
+<text x="53" y="673" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff federation</text>
+</g>
+<g class="node" data-node="router">
+<rect x="300" y="306" width="180" height="80" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="311" y="319" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="322" y="333" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >App Router</text>
+<text x="315" y="355" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Public vendor paths</text>
+<text x="315" y="373" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >XSUAA staff paths</text>
+</g>
+<g class="node" data-node="xsuaa">
+<rect x="300" y="606" width="180" height="80" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="311" y="619" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="322" y="633" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >XSUAA</text>
+<text x="315" y="655" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff scopes and roles</text>
+<text x="315" y="673" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >App Router + CAP binding</text>
+</g>
+<g class="node" data-node="entry">
+<rect x="542" y="164" width="312" height="75" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="177" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="191" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Staff API + reporting</text>
+<text x="557" y="213" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff UI, /api/internal and read-only OData</text>
+<text x="557" y="231" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Invite, approvals, configuration and reporting</text>
+</g>
+<g class="node" data-node="portal">
+<rect x="542" y="303" width="312" height="86" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="316" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="330" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Vendor API + session</text>
+<text x="557" y="352" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >/api/portal · invite, code, draft and uploads</text>
+<text x="557" y="370" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Request-scoped session and CSRF checks</text>
+</g>
+<g class="node" data-node="flow">
+<rect x="542" y="426" width="312" height="90" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="439" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="453" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Approval state machine</text>
+<text x="557" y="475" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Validation, first-match routes and snapshots</text>
+<text x="557" y="493" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Bank callback + Finance simulation gates</text>
+</g>
+<g class="node" data-node="worker">
+<rect x="542" y="546" width="312" height="82" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="559" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="573" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >SAP worker + FIN-010</text>
+<text x="557" y="595" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Durable HANA job, leased by CAP</text>
+<text x="557" y="613" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Creation, confirmation and completion notices</text>
+</g>
+<g class="node" data-node="adapter">
+<rect x="542" y="655" width="312" height="72" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="668" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="682" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >SAP adapter</text>
+<text x="557" y="704" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Map vendor data → ECC REST + read-back</text>
+</g>
+<g class="node" data-node="hana">
+<rect x="970" y="145" width="233" height="112" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="981" y="158" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="992" y="172" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >SAP HANA / HDI</text>
+<text x="985" y="194" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Requests, evidence, route history</text>
+<text x="985" y="212" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Session state, SAP jobs, audit</text>
+<text x="985" y="230" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >HDI deployer provisions schema</text>
+</g>
+<g class="node" data-node="scanner">
+<rect x="970" y="303" width="233" height="86" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="981" y="316" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="992" y="330" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >SAP Malware Scanning</text>
+<text x="985" y="352" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >PDF / JPG / PNG bytes</text>
+<text x="985" y="370" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Verdict gates accepted evidence</text>
+</g>
+<g class="node" data-node="mail">
+<rect x="970" y="430" width="233" height="90" rx="13" fill="#f2edfd" stroke="#6b44a2" class="node-border" stroke-width="1.3"/>
+<rect x="981" y="443" width="4" height="17" rx="2" fill="#6b44a2" stroke="none" />
+<text x="992" y="457" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Microsoft Graph</text>
+<text x="985" y="479" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >VOB_GRAPH → configured mailbox</text>
+<text x="985" y="497" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Invite, OTP, tasks and status mail</text>
+</g>
+<g class="node" data-node="connect">
+<rect x="970" y="638" width="233" height="89" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="981" y="651" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="992" y="665" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >BTP connectivity</text>
+<text x="985" y="687" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >VOB_ECC / VOB_ECC_CONFIRM</text>
+<text x="985" y="705" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Connectivity → Cloud Connector</text>
+</g>
+<g class="node" data-node="abap">
+<rect x="1279" y="632" width="218" height="95" rx="13" fill="#fff3e4" stroke="#925213" class="node-border" stroke-width="1.3"/>
+<rect x="1290" y="645" width="4" height="17" rx="2" fill="#925213" stroke="none" />
+<text x="1301" y="659" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >ZVOB REST</text>
+<text x="1294" y="681" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >/sap/zvob/v1 · ZVOB_REQLOG</text>
+<text x="1294" y="699" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >VMD_EI_API + separate FK08</text>
+</g>
+<g class="node" data-node="master">
+<rect x="1279" y="461" width="218" height="92" rx="13" fill="#fff3e4" stroke="#925213" class="node-border" stroke-width="1.3"/>
+<rect x="1290" y="474" width="4" height="17" rx="2" fill="#925213" stroke="none" />
+<text x="1301" y="488" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >ECC vendor master</text>
+<text x="1294" y="510" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Company and purchasing views</text>
+<text x="1294" y="528" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Vendor no. + confirmation</text>
+</g>
+<path d="M29 770 h27" stroke="#365d79" stroke-width="2" marker-end="url(#arrow-data)"/>
+<text x="65" y="775" font-size="13" fill="#415b74" font-weight="650" text-anchor="start" >Application / HTTPS</text>
+<path d="M205 770 h27" stroke="#7650a5" stroke-width="2" marker-end="url(#arrow-auth)" stroke-dasharray="6 4"/>
+<text x="241" y="775" font-size="13" fill="#415b74" font-weight="650" text-anchor="start" >Identity trust</text>
+<path d="M381 770 h27" stroke="#087968" stroke-width="2" marker-end="url(#arrow-store)"/>
+<text x="417" y="775" font-size="13" fill="#415b74" font-weight="650" text-anchor="start" >Persistence / queue</text>
+<path d="M557 770 h27" stroke="#9b591b" stroke-width="2" marker-end="url(#arrow-external)"/>
+<text x="593" y="775" font-size="13" fill="#415b74" font-weight="650" text-anchor="start" >Service / SAP calls</text>
+<text x="1505" y="775" font-size="13" fill="#415b74" font-weight="500" text-anchor="end" >Arrows show the call direction. Responses return along the same links.</text>
+<rect x="20" y="803" width="1496" height="208" rx="18" fill="#ffffff" stroke="#d8e1eb" />
+<text x="42" y="834" font-size="14" fill="#08695b" font-weight="750" text-anchor="start" letter-spacing="1.3">FROM INVITE TO A USABLE VENDOR</text>
+<rect x="42" y="852" width="277" height="96" rx="10" fill="#f3f7fa" stroke="none" />
+<text x="54" y="878" font-size="17" fill="#087968" font-weight="750" text-anchor="start" >1</text>
+<text x="78" y="878" font-size="16" fill="#142b42" font-weight="720" text-anchor="start" >Invite &amp; authenticate</text>
+<text x="54" y="904" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff invite via Graph.</text>
+<text x="54" y="923" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Vendor proves mailbox access.</text>
+<rect x="334" y="852" width="277" height="96" rx="10" fill="#f3f7fa" stroke="none" />
+<text x="346" y="878" font-size="17" fill="#087968" font-weight="750" text-anchor="start" >2</text>
+<text x="370" y="878" font-size="16" fill="#142b42" font-weight="720" text-anchor="start" >Submit &amp; route</text>
+<text x="346" y="904" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Validate, scan, check duplicates.</text>
+<text x="346" y="923" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Persist submission + route snapshot.</text>
+<rect x="626" y="852" width="277" height="96" rx="10" fill="#f3f7fa" stroke="none" />
+<text x="638" y="878" font-size="17" fill="#087968" font-weight="750" text-anchor="start" >3</text>
+<text x="662" y="878" font-size="16" fill="#142b42" font-weight="720" text-anchor="start" >Review &amp; simulate</text>
+<text x="638" y="904" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Role checks and bank callback.</text>
+<text x="638" y="923" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Finance runs an ECC simulation.</text>
+<rect x="918" y="852" width="277" height="96" rx="10" fill="#f3f7fa" stroke="none" />
+<text x="930" y="878" font-size="17" fill="#087968" font-weight="750" text-anchor="start" >4</text>
+<text x="954" y="878" font-size="16" fill="#142b42" font-weight="720" text-anchor="start" >Create &amp; read back</text>
+<text x="930" y="904" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >HANA job calls ZVOB.</text>
+<text x="930" y="923" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Verify the persisted vendor number.</text>
+<rect x="1210" y="852" width="277" height="96" rx="10" fill="#f3f7fa" stroke="none" />
+<text x="1222" y="878" font-size="17" fill="#087968" font-weight="750" text-anchor="start" >5</text>
+<text x="1246" y="878" font-size="16" fill="#142b42" font-weight="720" text-anchor="start" >Confirm &amp; notify</text>
+<text x="1222" y="904" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Separate FK08 identity + read-back.</text>
+<text x="1222" y="923" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Mark CREATED, then send notices.</text>
+<text x="42" y="978" font-size="13" fill="#925213" font-weight="750" text-anchor="start" >Evidence boundary</text>
+<text x="176" y="978" font-size="14" fill="#38526a" font-weight="500" text-anchor="start" >Local tests use synthetic data and mocks. Manual FK08 was exercised in DEV. Automated central confirmation and live BTP services still require target-environment verification.</text>
+<text x="176" y="997" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >ECC confirmation detail reflects local working-copy changes on top of the cited commit.</text>
+</svg>

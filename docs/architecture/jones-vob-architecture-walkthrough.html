@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jones Vendor Onboarding | Technical Architecture</title>
+<style>
+:root{color-scheme:light;--navy:#102840;--ink:#152d45;--muted:#486177;--line:#d9e4ec;--paper:#f3f7fa;--mint:#0a6d5e;--mint-bg:#e9f7f3;--white:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 "Segoe UI",Arial,sans-serif}
+header{background:var(--navy);color:#fff;border-bottom:4px solid #5cdaca}
+.wrap{width:min(1560px,100% - 56px);margin-inline:auto}
+.top{padding:31px 0 35px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
+.brand{font-size:.75rem;letter-spacing:.17em;text-transform:uppercase;color:#8de9d9;font-weight:750;margin:0 0 5px}
+h1{font-size:clamp(2rem,4vw,3.25rem);line-height:1.08;margin:0;letter-spacing:-.04em}
+.subhead{color:#c3d9e9;margin:12px 0 0;max-width:60ch}
+.snapshot{font-size:.8rem;text-align:right;color:#c3d9e9;white-space:nowrap}
+.snapshot strong{display:block;color:white;font-size:1rem}
+main{padding-block:24px 30px}
+h2,h3,p{margin:0}
+h2{font-size:1.35rem;line-height:1.25;letter-spacing:-.02em}
+h3{font-size:1rem}
+.controls{display:grid;grid-template-columns:1.15fr 1fr;gap:12px;margin-bottom:14px}
+fieldset{min-width:0;border:1px solid var(--line);background:white;border-radius:14px;margin:0;padding:9px 12px 12px}
+legend{padding:0 5px;font-weight:750;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase}
+.buttons{display:flex;gap:6px;flex-wrap:wrap}
+button{font:inherit;font-weight:640;font-size:.84rem;color:var(--ink);background:#f6f9fc;border:1px solid #cddce7;border-radius:8px;padding:.45rem .66rem;cursor:pointer;line-height:1.35}
+button:hover{background:#e8f5f3;border-color:#85bcb1}
+button[aria-pressed=true]{color:white;background:#126659;border-color:#126659}
+:focus-visible{outline:3px solid #0d6ab3;outline-offset:3px}
+.board{background:white;border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 10px 25px #1e3b5410}
+.toolbar{padding:9px 13px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.toolbar p,.hint{color:var(--muted);font-size:.85rem}
+.zoom{display:flex;align-items:center;gap:5px;flex-shrink:0}
+.zoom button{min-width:2rem}
+.graph{overflow:auto;background:#f8fafc;scrollbar-color:#93aabd #eaf0f5}
+.graph svg{display:block;width:100%;min-width:var(--diagram-width,960px);height:auto}
+.node,.wire{transition:opacity .15s}
+.node{cursor:pointer;outline:none}
+.node:hover .node-border,.node[aria-pressed=true] .node-border{stroke:#0b5048;stroke-width:3}
+.node:focus-visible .node-border{stroke:#0d6ab3;stroke-width:4;stroke-dasharray:6 3}
+.node.dimmed{opacity:.42}
+.wire.dimmed{opacity:.16}
+.wire.active path{stroke-width:3.7}
+#trace[hidden],#lens-detail[hidden]{display:none}
+#trace,#lens-detail{padding:14px 17px;border-bottom:1px solid var(--line);background:#f8fcfb}
+#trace{display:grid;grid-template-columns:minmax(200px,1fr) minmax(280px,2fr);gap:12px}
+#trace h2,#lens-detail h2{margin-bottom:7px}
+#trace-note,#lens-note{max-width:95ch}
+#step-buttons{margin-top:9px}
+#lens-detail .buttons{margin-top:9px}
+.inspector{border-top:1px solid var(--line);padding:16px 17px 20px}
+.inspector-top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.inspector select{max-width:100%;background:white;color:var(--ink);border:1px solid #aebecb;padding:7px;border-radius:7px;font:inherit;font-size:.85rem}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:0}
+.facts div{background:var(--paper);border-radius:10px;padding:11px 13px}
+dt{font-size:.76rem;color:#0e6055;font-weight:750;text-transform:uppercase;letter-spacing:.055em;margin-bottom:4px}
+dd{margin:0;font-size:.91rem}
+.sources{margin:9px 0 0;font-size:.8rem;display:flex;gap:6px 13px;flex-wrap:wrap}
+a{color:#155c96;text-underline-offset:3px;overflow-wrap:anywhere}
+#connection-details{margin-top:11px;padding:9px 12px;border:1px solid var(--line);border-radius:9px}
+summary{cursor:pointer;font-size:.84rem;font-weight:700}
+#component-connections{list-style:none;padding:0;margin:8px 0 0;font-size:.86rem}
+#component-connections li+li{margin-top:6px}
+.verify{margin-top:18px;background:#fff;border:1px solid var(--line);padding:18px;border-radius:14px}
+.evidence{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:12px}
+.evidence p{font-size:.9rem;color:var(--muted);margin-top:3px}
+footer{margin-top:17px;font-size:.8rem;color:var(--muted)}
+@media(max-width:900px){.wrap{width:calc(100% - 30px)}.controls,.evidence{grid-template-columns:1fr}.facts{grid-template-columns:1fr}.evidence{gap:12px}.snapshot{display:none}}
+@media(max-width:600px){.top{padding:24px 0}.toolbar{align-items:flex-start}.toolbar p{max-width:23ch}#trace{grid-template-columns:1fr}.inspector-top{align-items:flex-start;flex-direction:column}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{header{background:white;color:#102840}.brand,.subhead,.snapshot,.snapshot strong{color:#102840}.toolbar,.controls{display:none}.graph{overflow:visible}.graph svg{min-width:0}.wrap{width:100%}.board,.verify{break-inside:avoid;box-shadow:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <div><p class="brand">Jones Vendor Onboarding</p><h1>Technical architecture</h1>
+    <p class="subhead">Follow a FIN-010 request from the first invite to a confirmed vendor in SAP ECC.</p></div>
+  <div class="snapshot"><strong>build/v1 · 95b2959</strong>Repository walkthrough · 8 Dec 2026</div>
+</div></header>
+<main class="wrap">
+  <div class="controls">
+    <fieldset><legend>Trace the data</legend><div class="buttons" id="journey-buttons"></div></fieldset>
+    <fieldset><legend>Review by role</legend><div class="buttons" id="lens-buttons"></div></fieldset>
+  </div>
+  <section class="board" aria-label="Architecture walkthrough">
+    <section id="trace" hidden aria-label="Selected data flow">
+      <div><h2 id="trace-name"></h2><div id="step-buttons" class="buttons" aria-label="Flow steps"></div></div>
+      <div aria-live="polite"><h3 id="step-name"></h3><p id="trace-note"></p></div>
+    </section>
+    <section id="lens-detail" hidden aria-label="Selected review role">
+      <div aria-live="polite"><h2 id="lens-name"></h2><p id="lens-note"></p></div>
+      <div id="lens-sources" class="sources"></div>
+      <div id="lens-nodes" class="buttons" aria-label="Components for this role"></div>
+    </section>
+    <div class="toolbar">
+      <p>Choose a flow or select any component to inspect it. Scroll the map horizontally on small screens. <a href="#inspector">Component details</a></p>
+      <div class="zoom" aria-label="Diagram size"><button id="fit" type="button">Fit</button><button id="zoom" type="button">Zoom in</button></div>
+    </div>
+    <div class="graph" id="map" tabindex="0" aria-label="Scrollable architecture diagram">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 79 1536 711" role="group" aria-labelledby="arch-title arch-desc" font-family="Segoe UI, Arial, sans-serif">
+<title id="arch-title">Jones Vendor Onboarding technical architecture</title><desc id="arch-desc">Staff and vendor traffic enters through App Router. SAP CAP handles sessions, submissions and approvals, persists to HANA, scans documents and sends notifications. A durable job calls ECC via BTP and Cloud Connector. Creation and confirmation are read back before completion.</desc>
+<defs>
+<marker id="arrow-data" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#365d79"/></marker>
+<marker id="arrow-auth" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#7650a5"/></marker>
+<marker id="arrow-store" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#087968"/></marker>
+<marker id="arrow-external" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#9b591b"/></marker>
+</defs>
+<rect x="0" y="0" width="1536" height="790" rx="0" fill="#f8fafc" stroke="none" />
+<rect x="0" y="0" width="1536" height="79" rx="0" fill="#112940" stroke="none" />
+<text x="27" y="30" font-size="13" fill="#89e5d5" font-weight="750" text-anchor="start" letter-spacing="2">JONES VENDOR ONBOARDING</text>
+<text x="27" y="60" font-size="26" fill="#ffffff" font-weight="650" text-anchor="start" >Technical architecture and data flow</text>
+<text x="1504" y="31" font-size="13" fill="#b8d0e5" font-weight="700" text-anchor="end" letter-spacing="1.3">FIN-010  /  CAP ON SAP BTP</text>
+<text x="1504" y="58" font-size="14" fill="#ffffff" font-weight="500" text-anchor="end" >Repository snapshot · build/v1 @ 95b2959 · 8 Dec 2026</text>
+<rect x="20" y="97" width="230" height="650" rx="18" fill="#f0f4f8" stroke="#d8e1eb" /><text x="37" y="124" font-size="13" fill="#415b74" font-weight="700" text-anchor="start" letter-spacing="1.2">USERS &amp; IDENTITY</text>
+<path d="M293 97 H1205 Q1223 97 1223 115 V401 H963 V540 H1223 V729 Q1223 747 1205 747 H293 Q275 747 275 729 V115 Q275 97 293 97 Z" fill="#edf4fa" stroke="#c2d5e6"/>
+<text x="292" y="124" font-size="13" fill="#415b74" font-weight="700" text-anchor="start" letter-spacing="1.2">SAP BTP  /  CLOUD FOUNDRY</text>
+<rect x="964" y="401" width="259" height="139" rx="13" fill="#f6f0fc" stroke="#ddcfee" />
+<rect x="522" y="128" width="352" height="612" rx="18" fill="#f8fcfb" stroke="#a9cec7" /><text x="539" y="155" font-size="13" fill="#415b74" font-weight="700" text-anchor="start" letter-spacing="1.2">VOB-SRV  /  SAP CAP · NODE.JS</text>
+<rect x="1253" y="97" width="263" height="650" rx="18" fill="#faf4eb" stroke="#e6cdb1" /><text x="1270" y="124" font-size="13" fill="#415b74" font-weight="700" text-anchor="start" letter-spacing="1.2">ON-PREMISES  /  SAP ECC</text>
+<text x="1279" y="170" font-size="14" fill="#765021" font-weight="500" text-anchor="start" >ECC 6.0 EHP8  ·  ABAP 7.50</text>
+<text x="1279" y="201" font-size="16" fill="#182e42" font-weight="700" text-anchor="start" >Create and confirm use</text>
+<text x="1279" y="224" font-size="16" fill="#182e42" font-weight="700" text-anchor="start" >separate SAP identities.</text>
+<text x="978" y="420" font-size="12" fill="#634a90" font-weight="700" text-anchor="start" letter-spacing="0.6">MICROSOFT  /  EXTERNAL SERVICE</text>
+<g class="wire" data-edge="staff-in"><path d="M232 200 H260 V326 H300" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="vendor-in"><path d="M232 346 H300" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="report-in"><path d="M232 492 H260 V370 H300" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="federate"><path d="M232 646 H300" fill="none" stroke="#7650a5" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-auth)"/>
+<rect x="244.5" y="621" width="45.0" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="267" y="633" font-size="11.5" fill="#7650a5" font-weight="700" text-anchor="middle" >Trust</text>
+</g>
+<g class="wire" data-edge="identity"><path d="M390 606 V386" fill="none" stroke="#7650a5" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-auth)"/>
+<rect x="354.3" y="520" width="71.4" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="390" y="532" font-size="11.5" fill="#7650a5" font-weight="700" text-anchor="middle" >Staff SSO</text>
+</g>
+<g class="wire" data-edge="staff-api"><path d="M480 326 H509 V196 H542" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="portal-api"><path d="M480 346 H542" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="staff-run"><path d="M586 239 V269 H524 V451 H542" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="vendor-run"><path d="M698 389 V426" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="staff-reads"><path d="M854 196 H970" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+<rect x="889.5" y="170" width="45.0" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="912" y="182" font-size="11.5" fill="#087968" font-weight="700" text-anchor="middle" >Reads</text>
+</g>
+<g class="wire" data-edge="upload"><path d="M854 346 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+<rect x="862.8" y="321" width="38.4" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="882" y="333" font-size="11.5" fill="#9b591b" font-weight="700" text-anchor="middle" >Scan</text>
+</g>
+<g class="wire" data-edge="persist"><path d="M854 461 H923 V233 H970" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+</g>
+<g class="wire" data-edge="worker-store"><path d="M854 589 H942 V250 H970" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+</g>
+<g class="wire" data-edge="notify"><path d="M854 480 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+</g>
+<g class="wire" data-edge="complete"><path d="M854 606 H956 V508 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+</g>
+<g class="wire" data-edge="queue"><path d="M680 516 V546" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+</g>
+<g class="wire" data-edge="sim"><path d="M854 501 H878 V668 H854" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="work-call"><path d="M698 628 V655" fill="none" stroke="#365d79" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-data)"/>
+</g>
+<g class="wire" data-edge="sap-out"><path d="M854 690 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+<rect x="892.8" y="665" width="38.4" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="912" y="677" font-size="11.5" fill="#9b591b" font-weight="700" text-anchor="middle" >REST</text>
+</g>
+<g class="wire" data-edge="tunnel"><path d="M1203 690 H1279" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+</g>
+<g class="wire" data-edge="ecc-write"><path d="M1388 632 V553" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+<rect x="1342.4" y="583" width="91.19999999999999" height="17" rx="7" fill="#f2f7fb" stroke="none" />
+<text x="1388" y="595" font-size="11.5" fill="#9b591b" font-weight="700" text-anchor="middle" >Write / read</text>
+</g>
+<g class="wire" data-edge="portal-store"><path d="M816 303 V284 H1014 V257" fill="none" stroke="#087968" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-store)"/>
+</g>
+<g class="wire" data-edge="portal-mail"><path d="M854 373 H898 V443 H970" fill="none" stroke="#9b591b" stroke-width="2"  stroke-linejoin="round" marker-end="url(#arrow-external)"/>
+</g>
+<g class="node" data-node="staff" role="button" tabindex="0" aria-label="Jones staff Requesters &amp; reviewers Staff browser · HTTPS" aria-controls="inspector" aria-pressed="false">
+<rect x="38" y="160" width="194" height="80" rx="13" fill="#f4f7fb" stroke="#3a516b" class="node-border" stroke-width="1.3"/>
+<rect x="49" y="173" width="4" height="17" rx="2" fill="#3a516b" stroke="none" />
+<text x="60" y="187" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Jones staff</text>
+<text x="53" y="209" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Requesters &amp; reviewers</text>
+<text x="53" y="227" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff browser · HTTPS</text>
+</g>
+<g class="node" data-node="vendor" role="button" tabindex="0" aria-label="External vendor Invite link + email passcode Guided vendor browser" aria-controls="inspector" aria-pressed="false">
+<rect x="38" y="306" width="194" height="80" rx="13" fill="#f4f7fb" stroke="#3a516b" class="node-border" stroke-width="1.3"/>
+<rect x="49" y="319" width="4" height="17" rx="2" fill="#3a516b" stroke="none" />
+<text x="60" y="333" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >External vendor</text>
+<text x="53" y="355" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Invite link + email passcode</text>
+<text x="53" y="373" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Guided vendor browser</text>
+</g>
+<g class="node" data-node="report" role="button" tabindex="0" aria-label="Reporting clients Authorised read-only access OData V4" aria-controls="inspector" aria-pressed="false">
+<rect x="38" y="452" width="194" height="80" rx="13" fill="#f4f7fb" stroke="#3a516b" class="node-border" stroke-width="1.3"/>
+<rect x="49" y="465" width="4" height="17" rx="2" fill="#3a516b" stroke="none" />
+<text x="60" y="479" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Reporting clients</text>
+<text x="53" y="501" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Authorised read-only access</text>
+<text x="53" y="519" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >OData V4</text>
+</g>
+<g class="node" data-node="idp" role="button" tabindex="0" aria-label="Jones identity Entra ID → SAP IAS Staff federation" aria-controls="inspector" aria-pressed="false">
+<rect x="38" y="606" width="194" height="80" rx="13" fill="#f4f7fb" stroke="#3a516b" class="node-border" stroke-width="1.3"/>
+<rect x="49" y="619" width="4" height="17" rx="2" fill="#3a516b" stroke="none" />
+<text x="60" y="633" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Jones identity</text>
+<text x="53" y="655" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Entra ID → SAP IAS</text>
+<text x="53" y="673" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff federation</text>
+</g>
+<g class="node" data-node="router" role="button" tabindex="0" aria-label="App Router Public vendor paths XSUAA staff paths" aria-controls="inspector" aria-pressed="false">
+<rect x="300" y="306" width="180" height="80" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="311" y="319" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="322" y="333" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >App Router</text>
+<text x="315" y="355" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Public vendor paths</text>
+<text x="315" y="373" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >XSUAA staff paths</text>
+</g>
+<g class="node" data-node="xsuaa" role="button" tabindex="0" aria-label="XSUAA Staff scopes and roles App Router + CAP binding" aria-controls="inspector" aria-pressed="false">
+<rect x="300" y="606" width="180" height="80" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="311" y="619" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="322" y="633" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >XSUAA</text>
+<text x="315" y="655" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff scopes and roles</text>
+<text x="315" y="673" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >App Router + CAP binding</text>
+</g>
+<g class="node" data-node="entry" role="button" tabindex="0" aria-label="Staff API + reporting Staff UI, /api/internal and read-only OData Invite, approvals, configuration and reporting" aria-controls="inspector" aria-pressed="false">
+<rect x="542" y="164" width="312" height="75" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="177" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="191" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Staff API + reporting</text>
+<text x="557" y="213" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Staff UI, /api/internal and read-only OData</text>
+<text x="557" y="231" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Invite, approvals, configuration and reporting</text>
+</g>
+<g class="node" data-node="portal" role="button" tabindex="0" aria-label="Vendor API + session /api/portal · invite, code, draft and uploads Request-scoped session and CSRF checks" aria-controls="inspector" aria-pressed="false">
+<rect x="542" y="303" width="312" height="86" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="316" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="330" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Vendor API + session</text>
+<text x="557" y="352" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >/api/portal · invite, code, draft and uploads</text>
+<text x="557" y="370" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Request-scoped session and CSRF checks</text>
+</g>
+<g class="node" data-node="flow" role="button" tabindex="0" aria-label="Approval state machine Validation, first-match routes and snapshots Bank callback + Finance simulation gates" aria-controls="inspector" aria-pressed="false">
+<rect x="542" y="426" width="312" height="90" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="439" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="453" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Approval state machine</text>
+<text x="557" y="475" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Validation, first-match routes and snapshots</text>
+<text x="557" y="493" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Bank callback + Finance simulation gates</text>
+</g>
+<g class="node" data-node="worker" role="button" tabindex="0" aria-label="SAP worker + FIN-010 Durable HANA job, leased by CAP Creation, confirmation and completion notices" aria-controls="inspector" aria-pressed="false">
+<rect x="542" y="546" width="312" height="82" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="559" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="573" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >SAP worker + FIN-010</text>
+<text x="557" y="595" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Durable HANA job, leased by CAP</text>
+<text x="557" y="613" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Creation, confirmation and completion notices</text>
+</g>
+<g class="node" data-node="adapter" role="button" tabindex="0" aria-label="SAP adapter Map vendor data → ECC REST + read-back" aria-controls="inspector" aria-pressed="false">
+<rect x="542" y="655" width="312" height="72" rx="13" fill="#eaf7f4" stroke="#08695b" class="node-border" stroke-width="1.3"/>
+<rect x="553" y="668" width="4" height="17" rx="2" fill="#08695b" stroke="none" />
+<text x="564" y="682" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >SAP adapter</text>
+<text x="557" y="704" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Map vendor data → ECC REST + read-back</text>
+</g>
+<g class="node" data-node="hana" role="button" tabindex="0" aria-label="SAP HANA / HDI Requests, evidence, route history Session state, SAP jobs, audit HDI deployer provisions schema" aria-controls="inspector" aria-pressed="false">
+<rect x="970" y="145" width="233" height="112" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="981" y="158" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="992" y="172" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >SAP HANA / HDI</text>
+<text x="985" y="194" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Requests, evidence, route history</text>
+<text x="985" y="212" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Session state, SAP jobs, audit</text>
+<text x="985" y="230" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >HDI deployer provisions schema</text>
+</g>
+<g class="node" data-node="scanner" role="button" tabindex="0" aria-label="SAP Malware Scanning PDF / JPG / PNG bytes Verdict gates accepted evidence" aria-controls="inspector" aria-pressed="false">
+<rect x="970" y="303" width="233" height="86" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="981" y="316" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="992" y="330" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >SAP Malware Scanning</text>
+<text x="985" y="352" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >PDF / JPG / PNG bytes</text>
+<text x="985" y="370" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Verdict gates accepted evidence</text>
+</g>
+<g class="node" data-node="mail" role="button" tabindex="0" aria-label="Microsoft Graph VOB_GRAPH → configured mailbox Invite, OTP, tasks and status mail" aria-controls="inspector" aria-pressed="false">
+<rect x="970" y="430" width="233" height="90" rx="13" fill="#f2edfd" stroke="#6b44a2" class="node-border" stroke-width="1.3"/>
+<rect x="981" y="443" width="4" height="17" rx="2" fill="#6b44a2" stroke="none" />
+<text x="992" y="457" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >Microsoft Graph</text>
+<text x="985" y="479" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >VOB_GRAPH → configured mailbox</text>
+<text x="985" y="497" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Invite, OTP, tasks and status mail</text>
+</g>
+<g class="node" data-node="connect" role="button" tabindex="0" aria-label="BTP connectivity VOB_ECC / VOB_ECC_CONFIRM Connectivity → Cloud Connector" aria-controls="inspector" aria-pressed="false">
+<rect x="970" y="638" width="233" height="89" rx="13" fill="#ebf6ff" stroke="#126698" class="node-border" stroke-width="1.3"/>
+<rect x="981" y="651" width="4" height="17" rx="2" fill="#126698" stroke="none" />
+<text x="992" y="665" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >BTP connectivity</text>
+<text x="985" y="687" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >VOB_ECC / VOB_ECC_CONFIRM</text>
+<text x="985" y="705" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Connectivity → Cloud Connector</text>
+</g>
+<g class="node" data-node="abap" role="button" tabindex="0" aria-label="ZVOB REST /sap/zvob/v1 · ZVOB_REQLOG VMD_EI_API + separate FK08" aria-controls="inspector" aria-pressed="false">
+<rect x="1279" y="632" width="218" height="95" rx="13" fill="#fff3e4" stroke="#925213" class="node-border" stroke-width="1.3"/>
+<rect x="1290" y="645" width="4" height="17" rx="2" fill="#925213" stroke="none" />
+<text x="1301" y="659" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >ZVOB REST</text>
+<text x="1294" y="681" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >/sap/zvob/v1 · ZVOB_REQLOG</text>
+<text x="1294" y="699" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >VMD_EI_API + separate FK08</text>
+</g>
+<g class="node" data-node="master" role="button" tabindex="0" aria-label="ECC vendor master Company and purchasing views Vendor no. + confirmation" aria-controls="inspector" aria-pressed="false">
+<rect x="1279" y="461" width="218" height="92" rx="13" fill="#fff3e4" stroke="#925213" class="node-border" stroke-width="1.3"/>
+<rect x="1290" y="474" width="4" height="17" rx="2" fill="#925213" stroke="none" />
+<text x="1301" y="488" font-size="18" fill="#102b40" font-weight="720" text-anchor="start" >ECC vendor master</text>
+<text x="1294" y="510" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Company and purchasing views</text>
+<text x="1294" y="528" font-size="13" fill="#38526a" font-weight="500" text-anchor="start" >Vendor no. + confirmation</text>
+</g>
+<path d="M29 770 h27" stroke="#365d79" stroke-width="2" marker-end="url(#arrow-data)"/>
+<text x="65" y="775" font-size="13" fill="#415b74" font-weight="650" text-anchor="start" >Application / HTTPS</text>
+<path d="M205 770 h27" stroke="#7650a5" stroke-width="2" marker-end="url(#arrow-auth)" stroke-dasharray="6 4"/>
+<text x="241" y="775" font-size="13" fill="#415b74" font-weight="650" text-anchor="start" >Identity trust</text>
+<path d="M381 770 h27" stroke="#087968" stroke-width="2" marker-end="url(#arrow-store)"/>
+<text x="417" y="775" font-size="13" fill="#415b74" font-weight="650" text-anchor="start" >Persistence / queue</text>
+<path d="M557 770 h27" stroke="#9b591b" stroke-width="2" marker-end="url(#arrow-external)"/>
+<text x="593" y="775" font-size="13" fill="#415b74" font-weight="650" text-anchor="start" >Service / SAP calls</text>
+<text x="1505" y="775" font-size="13" fill="#415b74" font-weight="500" text-anchor="end" >Arrows show the call direction. Responses return along the same links.</text>
+</svg>
+    </div>
+    <section id="inspector" class="inspector" aria-label="Component details">
+      <div class="inspector-top">
+        <h2 id="component-title" aria-live="polite"></h2>
+        <label class="hint">Find a component <select id="component-list"></select></label>
+      </div>
+      <dl class="facts">
+        <div><dt>Responsibility</dt><dd id="purpose"></dd></div>
+        <div><dt>Data handled</dt><dd id="data"></dd></div>
+        <div><dt>Controls and constraints</dt><dd id="control"></dd></div>
+      </dl>
+      <details id="connection-details">
+        <summary>Data connections for this component</summary>
+        <ul id="component-connections"></ul>
+      </details>
+      <div class="sources" id="component-sources" aria-label="Component source files"></div>
+    </section>
+  </section>
+  <section class="verify" aria-labelledby="evidence-title">
+    <h2 id="evidence-title">Verification and handover</h2>
+    <div class="evidence">
+      <div><h3>Local execution</h3><p id="local-evidence">Local synthetic runs passed 58/58 Node tests and 24/24 Playwright tests, including 375px and 1280px light and dark screen checks. The CAP production build and lint on tracked JavaScript passed. The ABAP parser reported 0 issues. Repository-wide ESLint flagged existing untracked demo-video scripts.</p>
+        <div id="test-sources" class="sources"></div></div>
+      <div><h3>Target environment</h3><p>Manual central FK08 was exercised in DEV. Verify automated FK08 and read-back through the separate destination, ECC post-commit retry, clean attachments, staff sign-in and CSRF, Graph, malware scanning and HANA operations in the target environment.</p>
+        <div id="infra-sources" class="sources"></div></div>
+      <div><h3>Repository baseline</h3><p>Reviewed the current build/v1 checkout. The central-only FK08 behavior is a working-copy change on top of the cited commit. Source links open the committed files for reference.</p>
+        <div id="baseline-sources" class="sources"></div></div>
+    </div>
+  </section>
+  <footer>The walkthrough and the companion SVG open locally. Repository references require network access.</footer>
+  <noscript><p>Enable JavaScript to use the flow, role and component controls. The architecture map remains visible.</p></noscript>
+</main>
+<script type="application/json" id="architecture-data">{"nodes": {"staff": {"x": 38, "y": 160, "w": 194, "h": 80, "zone": "people", "title": "Jones staff", "lines": ["Requesters & reviewers", "Staff browser · HTTPS"], "purpose": "Staff start invitations, review submissions, perform bank callbacks and resolve SAP or mail failures. Auditors and other staff see role-appropriate views.", "data": "Invite details, workflow decisions, callback evidence, Finance data and operations actions.", "control": "The browser uses the staff sign-in route. CAP resolves the actor from the authenticated CAP context and checks role, request visibility and segregation of duties.", "sources": ["app/internal/internal.js", "srv/routes/internal.js", "srv/lib/internal-actor.js"]}, "vendor": {"x": 38, "y": 306, "w": 194, "h": 80, "zone": "people", "title": "External vendor", "lines": ["Invite link + email passcode", "Guided vendor browser"], "purpose": "The invited contact opens the portal, completes the relevant company, contacts, tax and bank sections, uploads evidence, and signs the declaration.", "data": "Invite token, OTP, request-scoped session, form data and document bytes.", "control": "The vendor portal has its own identity boundary. Draft/edit permissions are scoped to the invite and request state.", "sources": ["app/portal/portal.js", "srv/routes/portal.js", "srv/lib/portal-auth.js"]}, "report": {"x": 38, "y": 452, "w": 194, "h": 80, "zone": "people", "title": "Reporting clients", "lines": ["Authorised read-only access", "OData V4"], "purpose": "Reporting clients query projected request statuses and approval steps through a CAP service separate from the app JSON APIs.", "data": "Request reference, state, selected company fields, vendor number and approval history.", "control": "Auditor, Master Data Admin or Financial Controller roles are required. The projections omit bank and vendor contact fields.", "sources": ["srv/reporting-service.cds", "approuter/xs-app.json"]}, "idp": {"x": 38, "y": 606, "w": 194, "h": 80, "zone": "people", "title": "Jones identity", "lines": ["Entra ID → SAP IAS", "Staff federation"], "purpose": "The deployment design federates Jones staff sign-in from Entra ID through SAP Identity Authentication into XSUAA.", "data": "Staff authentication assertions, role mappings and scopes.", "control": "Trust setup, claims and live role assignment require validation in the target BTP subaccount.", "sources": ["docs/btp-setup-guide.md", "xs-security.json"]}, "router": {"x": 300, "y": 306, "w": 180, "h": 80, "zone": "btp", "title": "App Router", "lines": ["Public vendor paths", "XSUAA staff paths"], "purpose": "The standalone Cloud Foundry App Router serves as the external entry point and forwards traffic to vob-srv.", "data": "Browser assets, JSON APIs, and staff OData reads over routed HTTPS. Staff auth tokens are forwarded.", "control": "App Router applies staff XSUAA authentication and API CSRF protection. CAP enforces request-scoped sessions and CSRF separately for vendor mutations.", "sources": ["approuter/xs-app.json", "mta.yaml", "srv/lib/portal-auth.js"]}, "xsuaa": {"x": 300, "y": 606, "w": 180, "h": 80, "zone": "btp", "title": "XSUAA", "lines": ["Staff scopes and roles", "App Router + CAP binding"], "purpose": "XSUAA supplies staff authorization context through the App Router and the production CAP authentication middleware.", "data": "JWT user identity and application role scopes.", "control": "Staff UI, internal JSON API and OData routes use the same identity stack. Live trust, role collections and App Router CSRF are external checks.", "sources": ["xs-security.json", "mta.yaml", "srv/lib/internal-actor.js"]}, "entry": {"x": 542, "y": 164, "w": 312, "h": 75, "zone": "cap", "title": "Staff API + reporting", "lines": ["Staff UI, /api/internal and read-only OData", "Invite, approvals, configuration and reporting"], "purpose": "CAP serves the custom HTML/CSS/JS apps and hosts the Express staff API alongside the read-only reporting service.", "data": "JSON commands and role-scoped reads, read-only OData and authorised exports.", "control": "Backend handlers check actors and filter output. Bank fields, PDF and bank-letter access follow dedicated role and audit rules.", "sources": ["server.js", "srv/routes/internal.js", "srv/reporting-service.cds", "srv/lib/requests.js"]}, "portal": {"x": 542, "y": 303, "w": 312, "h": 86, "zone": "cap", "title": "Vendor API + session", "lines": ["/api/portal · invite, code, draft and uploads", "Request-scoped session and CSRF checks"], "purpose": "CAP handles the browser journey, including invite validation, email code challenge, draft saves, uploads and submission.", "data": "Hashed invite tokens and challenge records, session state, vendor fields and evidence.", "control": "Vendor session cookies are HttpOnly, SameSite=Strict and Secure in production. OTP expiry, rate limits and lockout restrict repeated attempts.", "sources": ["srv/routes/portal.js", "srv/lib/portal-auth.js", "srv/lib/validation.js"]}, "flow": {"x": 542, "y": 426, "w": 312, "h": 90, "zone": "cap", "title": "Approval state machine", "lines": ["Validation, first-match routes and snapshots", "Bank callback + Finance simulation gates"], "purpose": "At submission CAP validates fields and documents, checks duplicates and saves the route and submitted version. The seeded default is Requester review → Bank check → Finance. Subcontractors and short payment terms can add Procurement.", "data": "Request version, current approval round, decisions, callback evidence, duplicate results and simulation state.", "control": "Requester review is globally configurable and first when enabled. The bank step is separate by default. A Finance-owned callback is configurable. Segregation of duties, current-round evidence and a valid simulation gate final approval.", "sources": ["srv/lib/requests.js", "srv/lib/approval-routes.js", "srv/lib/workflow.js", "srv/seed/jones.vob-ApprovalRoutes.csv"]}, "worker": {"x": 542, "y": 546, "w": 312, "h": 82, "zone": "cap", "title": "SAP worker + FIN-010", "lines": ["Durable HANA job, leased by CAP", "Creation, confirmation and completion notices"], "purpose": "Final approval writes the SAP job in the approval transaction. CAP claims work with a lease and resumes eligible jobs after startup or backoff. It builds FIN-010 and sends the PDF and clean evidence to the attachment API on a best-effort basis.", "data": "Job state, attempts, lease, vendor number, request proof, confirmation status and notification records.", "control": "A creation failure, confirmation failure and completion-mail failure have distinct recovery paths. After creation is verified, confirmation retries reuse the vendor number. After completion, mail retries leave ECC untouched.", "sources": ["db/queue.cds", "srv/lib/sap/creation-queue.js", "srv/lib/requests.js", "srv/lib/pdf.js"]}, "adapter": {"x": 542, "y": 655, "w": 312, "h": 72, "zone": "cap", "title": "SAP adapter", "lines": ["Map vendor data → ECC REST + read-back"], "purpose": "The adapter switches between local mock and production HTTP. It maps the approved vendor payload, forces purchasing organisation 0002 and normalizes business versus transient errors.", "data": "Lookups, duplicate queries, simulation, vendor create/read-back, clean attachments and separate confirmation proof.", "control": "CAP checks that create/read-back refer to a persisted vendor and that confirmation/read-back agree on the same vendor. The fingerprint binds confirmation to the approved create payload.", "sources": ["srv/lib/sap/index.js", "srv/lib/sap/http.js", "srv/lib/sap/mapping.js", "srv/lib/sap/verification.js", "srv/lib/requests.js"]}, "hana": {"x": 970, "y": 145, "w": 233, "h": 112, "zone": "btp", "title": "SAP HANA / HDI", "lines": ["Requests, evidence, route history", "Session state, SAP jobs, audit", "HDI deployer provisions schema"], "purpose": "The application persistence stores request lifecycle, document bytes, submissions, configuration, approvals and SAP jobs. The HDI deployer separately applies compiled database content.", "data": "Vendor master data and evidence are sensitive. AuditEvents stores explicit application events and sanitized CAP privacy events. Sensitive-read events identify fields without storing bank values.", "control": "AuditEvents is application-level append-only. HANA administrators have database-level control. Live backup, restore, retention and database privileges require environment verification.", "sources": ["db/schema.cds", "db/queue.cds", "db/data-privacy.cds", "srv/lib/audit-log-to-database.js", "mta.yaml"]}, "scanner": {"x": 970, "y": 303, "w": 233, "h": 86, "zone": "btp", "title": "SAP Malware Scanning", "lines": ["PDF / JPG / PNG bytes", "Verdict gates accepted evidence"], "purpose": "CAP validates the upload before calling SAP Malware Scanning Service. The production binding uses the clamav plan.", "data": "Allowed files up to 10 MB go for scanning. Only clean evidence is accepted into the normal document flow.", "control": "CAP checks file signatures rather than relying on file extension. Local tests simulate the service, including the EICAR case.", "sources": ["srv/lib/files.js", "srv/lib/requests.js", "mta.yaml"]}, "mail": {"x": 970, "y": 430, "w": 233, "h": 90, "zone": "ms", "title": "Microsoft Graph", "lines": ["VOB_GRAPH → configured mailbox", "Invite, OTP, tasks and status mail"], "purpose": "CAP sends templated mail through the VOB_GRAPH destination. A background CAP timer also evaluates reminders, expiry, escalations and retention.", "data": "Recipients, rendered message content, invite links or OTPs where appropriate, and notification delivery state.", "control": "Synthetic local tests use the captured mailbox. Deployed test mailbox mode requires both non-production settings and Master Data Admin access. Completion-mail retry is separate from ECC work.", "sources": ["srv/lib/mail/index.js", "srv/lib/mail/templates.js", "docs/email-mode.md", "server.js"]}, "connect": {"x": 970, "y": 638, "w": 233, "h": 89, "zone": "btp", "title": "BTP connectivity", "lines": ["VOB_ECC / VOB_ECC_CONFIRM", "Connectivity → Cloud Connector"], "purpose": "The on-premise deployment design routes CAP REST calls via named BTP destinations, Connectivity and Cloud Connector.", "data": "JSON request/response with correlation ID. Two destinations address ZVOB with separate SAP creator and confirmer identities.", "control": "Check grants, routing, destination identities and HTTP behaviour in DEV. The adapter contract is destination-agnostic.", "sources": ["package.json", "mta.yaml", "srv/lib/sap/http.js", "docs/deployment-runbook.md"]}, "abap": {"x": 1279, "y": 632, "w": 218, "h": 95, "zone": "ecc", "title": "ZVOB REST", "lines": ["/sap/zvob/v1 · ZVOB_REQLOG", "VMD_EI_API + separate FK08"], "purpose": "The ECC 7.50 package handles lookup, duplicate, simulation/create, attachment and confirmation operations. A request ledger supports idempotency and confirmation proof validation.", "data": "The creation identity writes vendor data. The confirmation identity uses standard FK08 and reads back sensitive-field status.", "control": "The working copy targets central-only FK08 confirmation and retains company-code status for diagnostics. ABAP import/activation and the automated separate-destination path require DEV verification.", "sources": ["abap/src/zcl_vob_rest_handler.clas.abap", "abap/src/zcl_vob_vendor_service.clas.abap", "docs/sap-initial-confirmation.md"]}, "master": {"x": 1279, "y": 461, "w": 218, "h": 92, "zone": "ecc", "title": "ECC vendor master", "lines": ["Company and purchasing views", "Vendor no. + confirmation"], "purpose": "ECC is the system of record for the created vendor. Creation and sensitive-field confirmation are read back separately before CAP marks the request CREATED.", "data": "Vendor master data, company-code and purchasing views, and central sensitive-field confirmation state.", "control": "A number allocated during simulation or a nominal success response cannot substitute for a persisted-vendor read-back.", "sources": ["srv/lib/sap/verification.js", "docs/sap-creation-recovery.md", "docs/sap-initial-confirmation.md"]}}, "edges": {"staff-in": {"a": "staff", "b": "router", "d": "M232 200 H260 V326 H300", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Staff UI and authenticated workflow actions."}, "vendor-in": {"a": "vendor", "b": "router", "d": "M232 346 H300", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Invite links, one-time codes and request-scoped portal traffic."}, "report-in": {"a": "report", "b": "router", "d": "M232 492 H260 V370 H300", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Read-only queries for authorised reporting roles."}, "federate": {"a": "idp", "b": "xsuaa", "d": "M232 646 H300", "kind": "auth", "label": "Trust", "x": 267, "y": 632, "note": "Staff identity federation through IAS and Entra ID."}, "identity": {"a": "xsuaa", "b": "router", "d": "M390 606 V386", "kind": "auth", "label": "Staff SSO", "x": 390, "y": 531, "note": "Staff authentication and application-role scopes."}, "staff-api": {"a": "router", "b": "entry", "d": "M480 326 H509 V196 H542", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Staff routes and OData. The router forwards the authorisation token."}, "portal-api": {"a": "router", "b": "portal", "d": "M480 346 H542", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Portal assets and the app-managed session flow."}, "staff-run": {"a": "entry", "b": "flow", "d": "M586 239 V269 H524 V451 H542", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Invitations, approvals, bank evidence and admin commands."}, "vendor-run": {"a": "portal", "b": "flow", "d": "M698 389 V426", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Validated submission starts or resumes the approval round."}, "staff-reads": {"a": "entry", "b": "hana", "d": "M854 196 H970", "kind": "store", "label": "Reads", "x": 912, "y": 181, "note": "Role-filtered detail, reporting projections and exports."}, "upload": {"a": "portal", "b": "scanner", "d": "M854 346 H970", "kind": "external", "label": "Scan", "x": 882, "y": 332, "note": "File bytes go for malware scanning. The verdict gates acceptance."}, "persist": {"a": "flow", "b": "hana", "d": "M854 461 H923 V233 H970", "kind": "store", "label": null, "x": 0, "y": 0, "note": "Route history, submitted versions, decisions, callback evidence and audit events."}, "worker-store": {"a": "worker", "b": "hana", "d": "M854 589 H942 V250 H970", "kind": "store", "label": null, "x": 0, "y": 0, "note": "Claim and release jobs, record attempts, and persist ECC outcomes."}, "notify": {"a": "flow", "b": "mail", "d": "M854 480 H970", "kind": "external", "label": null, "x": 0, "y": 0, "note": "Send invitations, task notifications, reminders and status mail."}, "complete": {"a": "worker", "b": "mail", "d": "M854 606 H956 V508 H970", "kind": "external", "label": null, "x": 0, "y": 0, "note": "Send created-number notices and retry failed delivery independently."}, "queue": {"a": "flow", "b": "worker", "d": "M680 516 V546", "kind": "store", "label": null, "x": 0, "y": 0, "note": "Persist the SAP job in the final approval transaction."}, "sim": {"a": "flow", "b": "adapter", "d": "M854 501 H878 V668 H854", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Duplicate checks, lookups and Finance simulation through the adapter."}, "work-call": {"a": "worker", "b": "adapter", "d": "M698 628 V655", "kind": "data", "label": null, "x": 0, "y": 0, "note": "Map the approved payload, create and verify, attach evidence, then confirm."}, "sap-out": {"a": "adapter", "b": "connect", "d": "M854 690 H970", "kind": "external", "label": "REST", "x": 912, "y": 676, "note": "Call the create or confirm destination with the relevant data and proof."}, "tunnel": {"a": "connect", "b": "abap", "d": "M1203 690 H1279", "kind": "external", "label": null, "x": 0, "y": 0, "note": "On-premise REST request and response through Cloud Connector."}, "ecc-write": {"a": "abap", "b": "master", "d": "M1388 632 V553", "kind": "external", "label": "Write / read", "x": 1388, "y": 594, "note": "Write through VMD_EI_API, confirm with FK08 and read the resulting vendor state."}, "portal-store": {"a": "portal", "b": "hana", "d": "M816 303 V284 H1014 V257", "kind": "store", "label": null, "x": 0, "y": 0, "note": "Persist invite and session state, draft fields and accepted documents."}, "portal-mail": {"a": "portal", "b": "mail", "d": "M854 373 H898 V443 H970", "kind": "external", "label": null, "x": 0, "y": 0, "note": "Send email passcodes and vendor-facing portal notifications."}}, "journeys": {"invite": ["Invite & sign in", [["Staff initiates an invitation", "The staff browser authenticates through XSUAA. CAP writes the request and the hashed invite-token record, then sends an invite link through Graph.", ["federate", "identity", "staff-in", "staff-api", "staff-run", "persist", "notify"], "entry"], ["Vendor proves mailbox access", "The vendor reaches the public portal with an invite link. CAP sends a fresh email code, applies challenge expiry and attempt limits, and issues a request-scoped session after successful verification.", ["vendor-in", "portal-api", "portal-store", "portal-mail"], "portal"], ["Vendor saves draft sections", "Each section is normalized and validated. Draft fields and session state are stored in HANA. The browser only receives the vendor-facing request view.", ["vendor-in", "portal-api", "portal-store"], "portal"]]], "submit": ["Submit & check evidence", [["Scan evidence before storage", "CAP checks permitted file formats and size, sends document bytes to the malware service, and stores accepted evidence with metadata and content.", ["vendor-in", "portal-api", "upload", "portal-store"], "scanner"], ["Validate submission and check duplicates", "CAP revalidates the whole request and declaration, saves a submitted version, and compares vendor identifiers with existing requests and ECC.", ["vendor-run", "persist", "sim", "sap-out", "tunnel"], "flow"], ["Resolve the approval route", "The first matching active rule by priority supplies the route. CAP saves the route snapshot and round, starts the first step and sends task and receipt emails.", ["vendor-run", "persist", "notify"], "flow"]]], "approve": ["Approve & simulate", [["Apply the saved route", "When enabled, Requester review goes first. Procurement depends on the matched rule. A send-back can reopen selected sections, and a fresh round requires current callback evidence.", ["staff-in", "staff-api", "staff-run", "persist", "notify"], "flow"], ["Verify the bank details", "A human performs the callback and records evidence. The default uses a separate verifier. A configured Finance-owned check must be confirmed by the Finance approver.", ["staff-in", "staff-api", "staff-run", "persist"], "flow"], ["Simulate and enqueue", "Finance maintains SAP data, addresses blocking duplicates, and obtains a valid simulation for the payload. Final approval and the durable SAP job are saved together.", ["staff-run", "persist", "sim", "sap-out", "tunnel", "queue", "worker-store"], "worker"]]], "sap": ["Create, confirm & recover", [["Create and read back", "The worker calls VOB_ECC. ZVOB creates or resolves the existing vendor via its request log. CAP verifies persistence with a read-back, stores the vendor number, then attempts to attach FIN-010 and clean evidence.", ["worker-store", "work-call", "sap-out", "tunnel", "ecc-write"], "abap"], ["Confirm the existing vendor", "CAP calls VOB_ECC_CONFIRM with the request proof under a different SAP identity. ZVOB uses standard FK08. Following a successful confirmation response and read-back, CAP marks the request CREATED.", ["work-call", "sap-out", "tunnel", "ecc-write", "worker-store"], "master"], ["Recover at the failed stage", "Creation errors can be investigated and requeued. Confirmation errors keep the existing vendor number and retry confirmation. Completion mail has its own retry and leaves ECC untouched.", ["worker-store", "complete"], "worker"]]], "reporting": ["Report & audit", [["Consume limited reporting views", "Authorized reporting roles use read-only OData V4 through the staff route. The projection contains request and decision metadata and omits bank and vendor contact fields.", ["report-in", "staff-api", "staff-reads"], "report"], ["Audit privileged access", "Role-scoped staff views mask bank data. Allowed sensitive reads of fields or evidence are audited. CAP privacy events are sanitized before they enter AuditEvents in HANA.", ["staff-in", "staff-api", "staff-run", "persist"], "hana"]]]}, "lenses": {"coding": ["Coding lead", "Trace the route handlers, request transactions and adapter contract.", ["entry", "portal", "flow", "worker", "adapter"], "Inspect how validation, route snapshots and transactions are coordinated in requests.js. Follow confirmation proof and error classification at the adapter boundary.", ["server.js", "srv/lib/requests.js", "srv/lib/sap/http.js"]], "technical": ["Technical lead", "Follow the journey and its system-of-record boundary.", ["router", "entry", "portal", "flow", "worker", "adapter", "connect", "abap", "master"], "CAP owns application workflow. HANA holds request and queue state. ECC owns the created vendor. Separate creation and confirmation read-backs determine when the vendor is ready.", ["docs/decisions/ADR-001-platform-cap-on-btp.md", "docs/decisions/ADR-003-configurable-approval-routes.md", "docs/sap-initial-confirmation.md"]], "security": ["Security lead", "Review the two access paths and the controls on sensitive data.", ["idp", "xsuaa", "router", "portal", "entry", "flow", "hana", "scanner", "connect", "abap"], "Review staff federation, vendor session scope, CSRF, evidence scanning, segregation of duties, bank-field access and the split SAP service identities. HANA-backed audit protection depends on database access controls.", ["xs-security.json", "srv/lib/portal-auth.js", "docs/decisions/ADR-005-hana-audit-storage.md", "docs/sap-initial-confirmation.md"]], "ai": ["AI lead", "Review automation and the handling of sensitive inputs.", ["portal", "flow", "worker", "hana", "scanner", "adapter"], "The inspected runtime uses deterministic validation, rule-based routing, template-generated email and a state machine. The repository contains no runtime model integration or AI data path. Human bank verification and role-based approval precede the ECC transfer.", ["package.json", "mta.yaml", "srv/lib/approval-routes.js", "srv/lib/workflow.js"]], "infra": ["Infrastructure lead", "Review deployment units and managed-service bindings.", ["idp", "xsuaa", "router", "hana", "scanner", "mail", "connect", "abap"], "Cloud Foundry deploys App Router, CAP and the HDI deployer. Validate staff trust and scopes, HANA schema and recovery, Graph permissions, scanner binding and both ECC destination identities in the target environment.", ["mta.yaml", "mta-nonprod.mtaext", "docs/deployment-runbook.md", "docs/btp-setup-guide.md"]], "test": ["Testing lead", "Trace controls to synthetic tests and DEV sign-offs.", ["portal", "flow", "worker", "hana", "adapter", "connect", "abap", "master"], "Run the API and browser journeys and inspect the retry cases. DEV acceptance should establish ECC read-back, separate FK08 identity, attachment behaviour and idempotency after a remote commit, plus live BTP controls.", ["test/journey.test.js", "test/restart.test.js", "e2e/journeys.spec.js", "e2e/screens.spec.js", "docs/test-evidence.md"]]}}</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {nodes, edges, journeys, lenses} = JSON.parse($("architecture-data").textContent);
+const revision = "95b29595a627cecce482ba2265a4e60c5224a5ea";
+const repository = "https://github.com/amahesh83/jones-vendor-onboarding/blob/" + revision + "/";
+const nodeElements = [...document.querySelectorAll("[data-node]")];
+const wireElements = [...document.querySelectorAll("[data-edge]")];
+const journeyButtons = new Map();
+const lensButtons = new Map();
+let activeJourney = null;
+let activeLens = null;
+let stepIndex = 0;
+let selectedNode = "flow";
+let zoomed = false;
+let fitted = false;
+
+function button(label, action, pressed) {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = label;
+  if (pressed !== undefined) element.setAttribute("aria-pressed", pressed);
+  element.addEventListener("click", action);
+  return element;
+}
+function sources(id, paths) {
+  const target = $(id);
+  target.replaceChildren();
+  for (const path of paths) {
+    const link = document.createElement("a");
+    link.href = repository + path;
+    link.textContent = path;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    target.append(link);
+  }
+}
+function highlight() {
+  const visible = new Set([selectedNode]);
+  const active = new Set();
+  if (activeJourney) {
+    const [, steps] = journeys[activeJourney];
+    for (const id of steps[stepIndex][2]) {
+      const edge = edges[id];
+      active.add(id);
+      visible.add(edge.a);
+      visible.add(edge.b);
+    }
+  } else if (activeLens) {
+    for (const id of lenses[activeLens][2]) visible.add(id);
+    for (const [id, edge] of Object.entries(edges)) {
+      if (visible.has(edge.a) && visible.has(edge.b)) active.add(id);
+    }
+  }
+  for (const element of nodeElements) {
+    const id = element.dataset.node;
+    element.setAttribute("aria-pressed", id === selectedNode);
+    element.classList.toggle("dimmed", Boolean(activeJourney || activeLens) && !visible.has(id));
+  }
+  for (const element of wireElements) {
+    const shown = active.has(element.dataset.edge);
+    element.classList.toggle("active", shown);
+    element.classList.toggle("dimmed", Boolean(activeJourney || activeLens) && !shown);
+  }
+}
+function selectNode(id) {
+  selectedNode = id;
+  const info = nodes[id];
+  $("component-title").textContent = info.title;
+  for (const field of ["purpose", "data", "control"]) $(field).textContent = info[field];
+  $("component-list").value = id;
+  const connections = [];
+  for (const edge of Object.values(edges)) {
+    if (edge.a !== id && edge.b !== id) continue;
+    const outgoing = edge.a === id;
+    const peer = outgoing ? edge.b : edge.a;
+    const row = document.createElement("li");
+    row.append(button((outgoing ? "To " : "From ") + nodes[peer].title, () => {
+      selectNode(peer);
+      revealNode(peer);
+      $("connection-details").querySelector("summary").focus();
+    }), document.createTextNode(" " + edge.note));
+    connections.push(row);
+  }
+  $("component-connections").replaceChildren(...connections);
+  sources("component-sources", info.sources);
+  highlight();
+}
+function revealNode(id) {
+  const element = nodeElements.find(item => item.dataset.node === id);
+  const map = $("map");
+  const bounds = map.getBoundingClientRect();
+  const nodeBounds = element.getBoundingClientRect();
+  if (nodeBounds.left < bounds.left || nodeBounds.right > bounds.right) {
+    map.scrollLeft += (nodeBounds.left + nodeBounds.right - bounds.left - bounds.right) / 2;
+  }
+}
+function selectStep(index) {
+  stepIndex = index;
+  const [title, steps] = journeys[activeJourney];
+  const [name, note,, id] = steps[index];
+  $("trace-name").textContent = title;
+  $("step-name").textContent = name;
+  $("trace-note").textContent = note;
+  [...$("step-buttons").children].forEach((item, i) => item.setAttribute("aria-pressed", i === index));
+  selectNode(id);
+  revealNode(id);
+}
+function updateMode() {
+  $("trace").hidden = !activeJourney;
+  $("lens-detail").hidden = !activeLens;
+  for (const [id, item] of journeyButtons) item.setAttribute("aria-pressed", id === activeJourney);
+  for (const [id, item] of lensButtons) item.setAttribute("aria-pressed", id === activeLens);
+  highlight();
+}
+function setJourney(id) {
+  activeJourney = id;
+  stepIndex = 0;
+  activeLens = null;
+  updateMode();
+  if (!id) return;
+  $("step-buttons").replaceChildren(...journeys[id][1].map((_, i) => button("Step " + (i + 1), () => selectStep(i), i === 0)));
+  selectStep(0);
+}
+function setLens(id) {
+  activeLens = activeLens === id ? null : id;
+  activeJourney = null;
+  updateMode();
+  if (!activeLens) return;
+  const [name, intro, members, note, paths] = lenses[id];
+  $("lens-name").textContent = name;
+  $("lens-note").textContent = intro + " " + note;
+  sources("lens-sources", paths);
+  $("lens-nodes").replaceChildren(...members.map(member => button(nodes[member].title, () => {
+    selectNode(member);
+    revealNode(member);
+  })));
+  selectNode(members[0]);
+  revealNode(members[0]);
+}
+journeyButtons.set(null, button("Overview", () => setJourney(null), true));
+for (const [id, [label]] of Object.entries(journeys)) journeyButtons.set(id, button(label, () => setJourney(id), false));
+for (const [id, [label]] of Object.entries(lenses)) lensButtons.set(id, button(label, () => setLens(id), false));
+$("journey-buttons").append(...journeyButtons.values());
+$("lens-buttons").append(...lensButtons.values());
+for (const element of nodeElements) {
+  const id = element.dataset.node;
+  element.addEventListener("click", () => selectNode(id));
+  element.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      selectNode(id);
+    }
+  });
+  const option = document.createElement("option");
+  option.value = id;
+  option.textContent = nodes[id].title;
+  $("component-list").append(option);
+}
+$("component-list").addEventListener("change", event => {
+  selectNode(event.target.value);
+  revealNode(event.target.value);
+});
+$("fit").addEventListener("click", () => {
+  fitted = !fitted;
+  zoomed = false;
+  $("map").style.setProperty("--diagram-width", fitted ? "0px" : "960px");
+  $("fit").textContent = fitted ? "Readable size" : "Fit";
+  $("zoom").textContent = "Zoom in";
+});
+$("zoom").addEventListener("click", () => {
+  zoomed = !zoomed;
+  fitted = false;
+  $("map").style.setProperty("--diagram-width", zoomed ? "1850px" : "960px");
+  $("zoom").textContent = zoomed ? "Zoom out" : "Zoom in";
+  $("fit").textContent = "Fit";
+  revealNode(selectedNode);
+});
+sources("test-sources", ["test/journey.test.js","e2e/journeys.spec.js","e2e/screens.spec.js",".github/workflows/ci.yml"]);
+sources("infra-sources", ["docs/deployment-runbook.md","docs/sap-initial-confirmation.md"]);
+sources("baseline-sources", ["AGENTS.md","docs/decisions/ADR-001-platform-cap-on-btp.md"]);
+selectNode(selectedNode);
+</script>
+</body>
+</html>
