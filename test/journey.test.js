@@ -101,10 +101,22 @@ describe('vendor onboarding journey', () => {
     await fails(POST(`/api/internal/requests/${id}/approve`, {}, as('fiona')), 409, /Simulate/)
     d = (await GET(`/api/internal/requests/${id}`, as('fiona'))).data
     assert.equal(d.data.iban.includes('•'), true)
+    assert.equal(d.finance.purchasingOrg, '0002')
     const full = (await GET(`/api/internal/requests/${id}?reveal=bank`, as('fiona'))).data
     assert.equal(full.data.iban, 'IE29AIBK93115212345678')
     await fails(GET(`/api/internal/requests/${id}?reveal=bank`, as('rachel')), 403)
-    await POST(`/api/internal/requests/${id}/finance`, { whtType: 'RC', whtCode: 'R2' }, as('fiona'))
+    // A stale client value must never override the owner-mandated 0002.
+    await POST(`/api/internal/requests/${id}/finance`, { whtType: 'RC', whtCode: 'R2', paymentMethods: 'T', financePaymentTerm: 'NT60', purchasingPaymentTerm: 'NT60', sortKey: '001', checkDoubleInvoice: true, purchasingOrg: '1000' }, as('fiona'))
+    await fails(POST(`/api/internal/requests/${id}/finance`, { paymentMethods: 'X' }, as('fiona')), 422, /payment method.*not configured/i)
+    await fails(POST(`/api/internal/requests/${id}/finance`, { financePaymentTerm: 'Z060' }, as('fiona')), 422, /not present in SAP table T052/i)
+    await fails(POST(`/api/internal/requests/${id}/finance`, { sortKey: '999' }, as('fiona')), 422, /sort key.*not found in company code/i)
+    d = (await GET(`/api/internal/requests/${id}`, as('fiona'))).data
+    assert.equal(d.finance.paymentMethods, 'T')
+    assert.equal(d.finance.financePaymentTerm, 'NT60')
+    assert.equal(d.finance.purchasingPaymentTerm, 'NT60')
+    assert.equal(d.finance.sortKey, '001')
+    assert.equal(d.finance.checkDoubleInvoice, true)
+    assert.equal(d.finance.purchasingOrg, '0002')
     const sim = await POST(`/api/internal/requests/${id}/simulate`, {}, as('fiona'))
     assert.equal(sim.data.ok, true)
     const ok = await POST(`/api/internal/requests/${id}/approve`, {}, as('fiona'))
@@ -137,8 +149,10 @@ describe('vendor onboarding journey', () => {
     const serialized = JSON.stringify(detail)
     for (const secret of [secretIban, separatedIban, separatedSortCode, '931152', secretPhone, secretBic, 'Callback Sentinel']) assert.ok(!serialized.includes(secret), `request detail exposed ${secret}`)
     assert.ok(!serialized.includes(`evidence-${secretIban}`))
-    assert.ok(detail.simulation.messages.every(m => m.text === undefined))
-    assert.ok(detail.sap.messages.every(m => m.text === undefined))
+    assert.ok(detail.simulation.messages.every(m => typeof m.text === 'string'))
+    assert.ok(detail.sap.messages.every(m => typeof m.text === 'string'))
+    assert.ok(detail.simulation.messages[0].text.includes('[restricted]'))
+    assert.ok(detail.sap.messages[0].text.includes('[restricted]'))
     assert.ok(detail.request.businessReason.includes('[restricted]'))
     assert.ok(detail.request.rejectReason.includes('[restricted]'))
     assert.equal(detail.data.iban.includes('•'), true)
@@ -218,7 +232,7 @@ describe('vendor onboarding journey', () => {
     const s = await vendorSession(data.devLink)
     await PUT('/api/portal/sections/company', { data: { country: 'IE', companyName: 'SAPFAIL-BANK Test Ltd', street: '2 Main St', city: 'Cork', postCode: 'T12X70A' } }, s.h)
     await PUT('/api/portal/sections/contacts', { data: { accountsContactName: 'Sam', accountsEmail: 'ap@fail.test' } }, s.h)
-    await PUT('/api/portal/sections/tax', { data: { vatNumber: 'IE7654321P' } }, s.h)
+      await PUT('/api/portal/sections/tax', { data: { vatNumber: 'IE7654321G' } }, s.h)
     await PUT('/api/portal/sections/bank', { data: { iban: V.makeIban('IE', 'ULSB98501013572400'), bic: 'ULSBIE2D', bankName: 'Ulster', bankAddress: 'Cork', bankContactName: 'Sam', bankContactPhone: '+353 21 555 0000' } }, s.h)
     await POST('/api/portal/documents', { docType: 'BANK_LETTER', fileName: 'bank.pdf', content: pdf }, s.h)
     await POST('/api/portal/submit', { declarationName: 'Sam', accept: true }, s.h)
@@ -232,13 +246,45 @@ describe('vendor onboarding journey', () => {
     await R.idle()
     let d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
     assert.equal(d.request.status, 'SAP_ERROR')
-    assert.match(d.sap.plain, /doesn't know this bank/)
+    assert.match(d.sap.plain, /does not have this bank key/)
+    assert.ok(d.sap.messages.some(m => m.field === 'bank.bankKey' && /does not exist/.test(m.text)))
     await POST(`/api/internal/requests/${x}/retry`, { createMissingBank: true }, as('adam'))
     await R.idle()
     d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
     assert.equal(d.request.status, 'CREATED')
-    const again = await POST(`/api/internal/requests/${x}/retry`, {}, as('adam'))
-    assert.equal(again.data.result, 'ALREADY_CREATED')
+    await fails(POST(`/api/internal/requests/${x}/retry`, {}, as('adam')), 409, /already present in ECC/)
+    const adapter = require('../srv/lib/sap').sap()
+    const originalRead = adapter.getVendor
+    const originalNumber = d.request.sapVendorNumber
+    try {
+      adapter.getVendor = async () => { throw new (require('../srv/lib/sap/errors').SapTransientError)('SAP is unavailable') }
+      await fails(POST(`/api/internal/requests/${x}/retry`, {}, as('adam')), 503, /no reprocessing was queued/)
+      const unchanged = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
+      assert.equal(unchanged.request.status, 'CREATED')
+    } finally { adapter.getVendor = originalRead }
+    const originalVendor = adapter._vendors().get(originalNumber)
+    adapter._vendors().delete(originalNumber)
+    adapter._vendors().set('999990', { ...originalVendor, vendorNumber: '999990' })
+    try {
+      await fails(POST(`/api/internal/requests/${x}/retry`, {}, as('adam')), 409, /matching vendor/)
+    } finally { adapter._vendors().delete('999990') }
+    try {
+      adapter.getVendor = async () => ({ result: 'NOT_FOUND' })
+      const recheck = await POST(`/api/internal/requests/${x}/retry`, {}, as('adam'))
+      assert.equal(recheck.data.result, 'UNCONFIRMED')
+      d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
+      assert.equal(d.request.status, 'SAP_ERROR')
+      assert.ok(d.events.some(e => e.event === 'SAP_RECONCILIATION_FAILED'))
+    } finally {
+      adapter.getVendor = originalRead
+    }
+    await POST(`/api/internal/requests/${x}/retry`, {}, as('adam'))
+    await R.idle()
+    d = (await GET(`/api/internal/requests/${x}`, as('adam'))).data
+    assert.equal(d.request.status, 'CREATED')
+    assert.ok(await adapter.getVendor(d.request.sapVendorNumber))
+    const recoveryAudit = await SELECT.from('jones.vob.AuditEvents').where({ request_ID: x, event: 'SAP_RETRY' })
+    assert.ok(recoveryAudit.some(e => JSON.parse(e.details || '{}').previousVendorNumber === originalNumber))
   })
 
   test('dashboard, list and CSV export', async () => {
@@ -310,6 +356,8 @@ describe('vendor onboarding journey', () => {
     const r = await SELECT.one.from('jones.vob.VendorRequests').where({ ID: id })
     await cds.tx(async () => {
       await INSERT.into('jones.vob.VendorRequests').entries({ ...r, ID: freshId, requestNumber: 'VOB-2099-90002', companyName: 'Transient Queue Test Ltd', status: 'CREATING', sapVendorNumber: null })
+      const route = require('../srv/lib/workflow').routeFor(r)
+      await INSERT.into('jones.vob.ApprovalSteps').entries(route.steps.map((step, index) => ({ request_ID: freshId, round: r.round, step: step.code, decision: 'APPROVED', userId: `synthetic-queue-approver-${index}`, userName: 'Synthetic Queue Approver', comment: 'Queue recovery test approval', decidedAt: new Date().toISOString() })))
       await queue.enqueue(freshId)
     })
     let calls = 0
@@ -328,7 +376,8 @@ describe('vendor onboarding journey', () => {
       const second = require('../srv/lib/sap/creation-queue')
       await Promise.all([queue.idle(), second.idle()])
       assert.equal(calls, 2)
-      assert.equal((await SELECT.one.from('jones.vob.VendorRequests').where({ ID: freshId })).status, 'CREATED')
+      const completed = await SELECT.one.from('jones.vob.VendorRequests').where({ ID: freshId })
+      assert.equal(completed.status, 'CREATED', completed.sapConfirmationJson)
     } finally { mock.createVendor = original }
   })
 
@@ -479,6 +528,51 @@ describe('vendor onboarding journey', () => {
     } finally {
       cds.connect.to = originalConnect
       cds.env.requires.vob.mail = previousKind
+    }
+  })
+
+  test('admin mail-mode switch captures messages in the test mailbox and protects the mailbox API', async () => {
+    const setting = await SELECT.one.from('jones.vob.Settings').where({ name: 'mailMode' })
+    const adapter = require('../srv/lib/mail')
+    const originalEnv = { node: process.env.NODE_ENV, marker: process.env.VOB_ENVIRONMENT, allow: process.env.VOB_ALLOW_TEST_MAILBOX }
+    let noticeId
+    try {
+      process.env.NODE_ENV = 'production'
+      process.env.VOB_ENVIRONMENT = 'nonprod'
+      process.env.VOB_ALLOW_TEST_MAILBOX = 'true'
+      assert.equal(adapter.testMailboxAllowed(), true)
+      await fails(GET('/api/internal/admin/mail-mode', as('rachel')), 403)
+      const initial = (await GET('/api/internal/admin/mail-mode', as('adam'))).data
+      assert.equal(initial.testAvailable, true)
+      await fails(GET('/api/internal/admin/test-mailbox', as('rachel')), 403)
+
+      await PUT('/api/internal/admin/mail-mode', { mode: 'actual' }, as('adam'))
+      assert.equal(await adapter.kind(), 'graph')
+      await fails(PUT('/api/internal/admin/mail-mode', { mode: 'invalid' }, as('adam')), 422)
+
+      await PUT('/api/internal/admin/mail-mode', { mode: 'test' }, as('adam'))
+      assert.equal(await adapter.kind(), 'local')
+      const sent = await adapter.send({ to: 'mail-switch@example.test', template: 'invite', data: { companyName: 'Mail Switch Demo Ltd', ref: 'VOB-2026-99999' }, actionUrl: 'https://example.test/invite', code: '123456' })
+      noticeId = sent.notificationId
+      const inbox = (await GET('/api/internal/admin/test-mailbox', as('adam'))).data
+      const captured = inbox.find(n => n.ID === noticeId)
+      assert.equal(captured?.toAddress, 'mail-switch@example.test')
+      assert.equal(captured?.code, '123456')
+      assert.equal(captured?.actionUrl, 'https://example.test/invite')
+
+      process.env.NODE_ENV = 'production'
+      delete process.env.VOB_ENVIRONMENT
+      delete process.env.VOB_ALLOW_TEST_MAILBOX
+      assert.equal(adapter.testMailboxAllowed(), false)
+      await fails(PUT('/api/internal/admin/mail-mode', { mode: 'test' }, as('adam')), 403)
+      await fails(PUT('/api/internal/admin/config/Settings', { name: 'mailMode', value: 'test' }, as('adam')), 403)
+    } finally {
+      if (originalEnv.node === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = originalEnv.node
+      if (originalEnv.marker === undefined) delete process.env.VOB_ENVIRONMENT; else process.env.VOB_ENVIRONMENT = originalEnv.marker
+      if (originalEnv.allow === undefined) delete process.env.VOB_ALLOW_TEST_MAILBOX; else process.env.VOB_ALLOW_TEST_MAILBOX = originalEnv.allow
+      if (noticeId) await DELETE.from('jones.vob.Notifications').where({ ID: noticeId })
+      if (setting) await UPDATE('jones.vob.Settings').set({ value: setting.value, description: setting.description }).where({ name: 'mailMode' })
+      else await DELETE.from('jones.vob.Settings').where({ name: 'mailMode' })
     }
   })
 

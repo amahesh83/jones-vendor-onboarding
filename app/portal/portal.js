@@ -17,6 +17,11 @@
   let warnings = {}
   let bankUnlocked = false
   let DEMO = false
+  let SYNTHETIC_DATA = false
+
+  function guideOn () { try { return DEMO && localStorage.getItem('vob_guided_test') === '1' } catch { return false } }
+  const guideNote = text => guideOn() ? html`<div class="guided-note" role="status"><b>🧭 Guided business test</b><br>${text}</div>` : ''
+  const guideFocus = selector => { if (guideOn()) $(selector)?.classList.add('guide-focus') }
 
   $('#themeBtn').onclick = UI.toggleTheme
 
@@ -30,6 +35,7 @@
   // ---------------------------------------------------------------- boot
   async function boot () {
     try { await api('/api/dev/personas'); DEMO = true } catch {}
+    try { SYNTHETIC_DATA = (await api('/api/portal/demo-tools')).enabled === true } catch {}
     const params = new URLSearchParams(location.search)
     if (params.get('t')) { store.t = params.get('t'); history.replaceState(null, '', '/portal/') }
     try {
@@ -65,6 +71,7 @@
 
   function renderStart () {
     app.innerHTML = html`<div class="card pad-lg fade-in" style="text-align:center">
+      ${guideNote('Vendor sign-in: request the code, then read it from the staff test mailbox. No email is sent outside this demo.')}
       <div style="font-size:3.6rem">👋</div>
       <h1>Welcome!</h1>
       <p class="muted" style="max-width:480px;margin:0 auto 18px">Jones Engineering has invited you to set up a supplier account. First, let's check it's you: we'll email you a 6-digit code.</p>
@@ -72,6 +79,7 @@
       <button class="btn btn-primary btn-lg" id="send">Email me a code ✉️</button>
     </div>`
     $('#send').onclick = sendCode
+    guideFocus('#send')
   }
 
   async function sendCode () {
@@ -89,6 +97,7 @@
 
   function renderOtp (masked, minutes) {
     app.innerHTML = html`<div class="card pad-lg fade-in" style="text-align:center">
+      ${guideNote('Enter the one-time code shown in the demo test mailbox. The guide will continue after verification.')}
       <div style="font-size:3.4rem">📬</div>
       <h1>Check your email</h1>
       <p class="muted">We've sent a 6-digit code to <b>${masked}</b>. It works for ${minutes} minutes.</p>
@@ -110,6 +119,7 @@
       b.addEventListener('paste', e => { const d = (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6); if (d.length) { e.preventDefault(); boxes.forEach((x, j) => { x.value = d[j] || '' }); boxes[Math.min(d.length, 5)].focus(); if (d.length === 6) $('#otpForm').requestSubmit() } })
     })
     boxes[0].focus()
+    guideFocus('#verify')
     $('#resend').onclick = sendCode
     $('#otpForm').onsubmit = async e => {
       e.preventDefault()
@@ -135,6 +145,7 @@
   function renderWelcome () {
     const docs = S.documentTypes.filter(d => d.required)
     app.innerHTML = html`<div class="card pad-lg fade-in">
+      ${guideNote('Use “Fill the whole form for me” to create unique synthetic test data and required sample documents, then review before submitting.')}
       <div class="row"><div class="icon-bubble" style="width:56px;height:56px;font-size:1.8rem">🚀</div><div><h1 style="margin:0">Hi ${S.contactName || 'there'}!</h1><div class="muted">Reference ${S.reference} · invited by ${S.requesterName}</div></div></div>
       <p style="margin-top:18px">Let's set up <b>${S.companyNameInvited}</b> as a Jones Engineering supplier. It takes about <b>10 minutes</b>, works on your phone, and <b>saves as you go</b>, so you can stop and come back with the same link.</p>
       <div class="banner info" style="margin:16px 0"><span class="i">ℹ️</span><div>Jones set you up as <b>${S.accountType.label}</b>: ${S.accountType.help} <span class="muted small">Doesn't look right? Tell your Jones contact.</span></div></div>
@@ -145,10 +156,11 @@
         ${docs.map(d => html`<div class="list-card"><span style="font-size:1.5rem">📄</span><div><b>${d.label}</b><div class="small muted">${d.help}</div></div></div>`)}
       </div>
       <button class="btn btn-primary btn-lg" id="go">Let's go →</button>
-      ${DEMO ? html`<div class="demo-tools"><b>Demo tools</b><p class="small muted">Creates clearly marked synthetic details and sample documents.</p><label class="check"><input id="demoDuplicate" type="checkbox"> Use a deliberate duplicate VAT example</label><button class="btn btn-line" id="fillAll" type="button">✨ Fill the whole form for me</button></div>` : ''}
+      ${SYNTHETIC_DATA ? html`<div class="demo-tools"><b>Synthetic test data</b><p class="small muted">Fills this form with unique test values and generated sample documents. Review everything before submitting.</p>${DEMO ? html`<label class="check"><input id="demoDuplicate" type="checkbox"> Use a deliberate duplicate VAT example</label>` : ''}<button class="btn btn-line" id="fillAll" type="button">✨ Fill the whole form for me</button></div>` : ''}
     </div>`
     $('#go').onclick = () => { sessionStorage.setItem('vob_started', '1'); renderForm() }
-    if ($('#fillAll')) $('#fillAll').onclick = () => demoFill('all', $('#demoDuplicate').checked)
+    if ($('#fillAll')) $('#fillAll').onclick = () => demoFill('all', $('#demoDuplicate')?.checked || false)
+    guideFocus('#fillAll')
   }
 
   // ---------------------------------------------------------------- the form
@@ -180,6 +192,7 @@
     const done = SECTION_KEYS.filter(k => sectionState(k) === 'done').length
     const sec = V.SECTIONS[idx]
     app.innerHTML = html`
+      ${step === 'review' ? guideNote('Review the generated information and sample documents. The declaration is still your responsibility; check the values before submitting.') : guideNote(`Form step: ${sec.title}. Synthetic sample values are available from “Fill this step”; use the step bar to review each section.`)}
       ${S.returned ? html`<div class="banner warn fade-in" style="margin-bottom:16px"><span class="i">✏️</span><div><b>Jones needs a few changes</b><div>${S.returned.message}</div></div></div>` : ''}
       <div class="card fade-in" style="padding:16px 16px 10px;margin-bottom:16px">
         <div class="small muted">Step ${idx + 1} of ${V.SECTIONS.length}</div>
@@ -188,7 +201,7 @@
       </div>
       <section class="card pad-lg fade-in" id="sec">
         <div class="section-title"><span class="icon-bubble">${ICONS[step]}</span><div><h2 style="margin:0">${sec.title}</h2><div class="muted small">${sec.blurb}</div></div></div>
-        ${DEMO && step !== 'review' ? html`<div class="demo-tools compact"><span class="small muted">Synthetic test data only</span><button class="btn btn-line btn-sm" id="fillStep" type="button">✨ Fill this step</button></div>` : ''}
+        ${SYNTHETIC_DATA && step !== 'review' ? html`<div class="demo-tools compact"><span class="small muted">Synthetic test data only</span><button class="btn btn-line btn-sm" id="fillStep" type="button">✨ Fill this step</button></div>` : ''}
         <div id="body"></div>
         <div class="row" style="margin-top:20px">
           ${idx > 0 ? html`<button class="btn btn-line" id="back" type="button">← Back</button>` : ''}
@@ -205,6 +218,7 @@
     if (step === 'documents') renderDocuments()
     else if (step === 'review') renderReview()
     else renderFields()
+    guideFocus(step === 'review' ? '#submit' : '#fillStep')
   }
 
   function go (key) { errors = {}; warnings = {}; step = key; renderForm(); window.scrollTo({ top: 0, behavior: 'smooth' }) }
@@ -228,6 +242,9 @@
     const label = V.labelOf(f, c)
     const req = f.required && f.required(c)
     const err = errors[f.key], warn = warnings[f.key]
+    const help = f.key === 'vatNumber' && c.country === 'IE'
+      ? 'Irish VAT: put IE at the start, use a recognised Irish format (for example IE1234567T), and enter it without spaces. Spaces are removed automatically; the final check letter must match the digits.'
+      : f.help
     const id = 'f_' + f.key
     const cls = `field ${err ? 'invalid' : (v && !err ? 'valid' : '')}`
     if (f.type === 'checkbox') return html`<div class="field"><label class="check"><input type="checkbox" id="${id}" data-k="${f.key}" ${v ? raw('checked') : ''}> ${label}</label></div>`
@@ -241,7 +258,7 @@
     return html`<div class="${cls}" ${f.key === 'country' || f.key === 'companyName' || f.key === 'iban' ? raw('style="grid-column:1/-1"') : ''}>
       <label for="${id}">${label}${req ? html`<span class="req" aria-hidden="true">*</span>` : html` <span class="muted small">(optional)</span>`}</label>
       ${input}
-      ${err ? html`<span class="err" role="alert">⚠️ ${err}</span>` : warn ? html`<span class="warnmsg">💡 ${warn}</span>` : f.help ? html`<span class="hint" id="${id}_h">${f.help}</span>` : ''}
+      ${err ? html`<span class="err" role="alert">⚠️ ${err}</span>` : warn ? html`<span class="warnmsg">💡 ${warn}</span>` : help ? html`<span class="hint" id="${id}_h">${help}</span>` : ''}
     </div>`
   }
 
@@ -434,6 +451,7 @@
     ]
     const cur = created || rejected ? 2 : 1
     app.innerHTML = html`<div class="card pad-lg fade-in" style="text-align:center">
+      ${guideNote('Vendor submission is complete. Return to the staff workspace, switch demo personas as each approval becomes due, and follow the highlighted action until the SAP mock confirms the vendor.')}
       <div style="font-size:4rem">${created ? '🎉' : rejected || cancelled ? '📭' : justSubmitted ? '🚀' : '⏳'}</div>
       <h1>${created ? 'Your account is ready!' : rejected ? 'Update on your application' : cancelled ? 'This request was closed' : justSubmitted ? 'Thank you, that\'s everything!' : 'We\'re reviewing your details'}</h1>
       <p class="muted" style="max-width:520px;margin:0 auto">${created ? 'Please quote your Jones account number on every invoice.' : rejected ? 'We\'re not able to set up an account at this time. If you have questions, please contact the person at Jones who invited you.' : cancelled ? 'Please contact your Jones contact if you think this is a mistake.' : 'Our team will review your details and phone your bank contact to confirm them. We\'ll email you as soon as your account is ready.'}</p>

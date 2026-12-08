@@ -1,6 +1,6 @@
 "! ZVOB REST API for Jones Vendor Onboarding (ICF node /sap/zvob/v1).
 "! Contract: docs/01-solution-design.md section 9. ABAP 7.50 syntax only (ECC 6.0 EHP8).
-"! Routes: GET /ping, POST /duplicates, POST /vendors, GET /vendors/{lifnr}, POST /vendors/{lifnr}/attachments
+"! Routes: GET /ping, POST /duplicates, POST /vendors, GET /vendors/{lifnr}, POST /vendors/{lifnr}/confirm, GET /vendors/{lifnr}/confirmation, POST /vendors/{lifnr}/attachments
 CLASS zcl_vob_rest_handler DEFINITION PUBLIC FINAL CREATE PUBLIC.
   PUBLIC SECTION.
     INTERFACES if_http_extension.
@@ -34,6 +34,25 @@ CLASS zcl_vob_rest_handler IMPLEMENTATION.
         IF lv_method = 'GET' AND lines( lt_parts ) = 1 AND lt_parts[ 1 ] = 'ping'.
           reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->ping( ) ) ).
 
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 2 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'companies'.
+          reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->company_codes( ) ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 2 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'purchasing-orgs'.
+          reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->purchasing_orgs( ) ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 4 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'banks'.
+          DATA(lt_banks) = lo_service->banks( iv_country = CONV banks( lt_parts[ 3 ] )
+                                               iv_bank_key = CONV bankk( lt_parts[ 4 ] ) ).
+          reply( io_server = server iv_status = 200 iv_json = to_json( lt_banks ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 3 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'recon-accounts'.
+          DATA(ls_recon) = lo_service->recon_accounts( CONV bukrs( lt_parts[ 3 ] ) ).
+          reply( io_server = server iv_status = 200 iv_json = to_json( ls_recon ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 3 AND lt_parts[ 1 ] = 'lookups' AND lt_parts[ 2 ] = 'purchasing-defaults'.
+          DATA(ls_purchasing_defaults) = lo_service->purchasing_defaults( CONV ekorg( lt_parts[ 3 ] ) ).
+          reply( io_server = server iv_status = 200 iv_json = to_json( ls_purchasing_defaults ) ).
+
         ELSEIF lv_method = 'POST' AND lines( lt_parts ) = 1 AND lt_parts[ 1 ] = 'duplicates'.
           reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->duplicates( lv_body ) ) ).
 
@@ -45,6 +64,26 @@ CLASS zcl_vob_rest_handler IMPLEMENTATION.
 
         ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 2 AND lt_parts[ 1 ] = 'vendors'.
           reply( io_server = server iv_status = 200 iv_json = to_json( lo_service->read_vendor( CONV lifnr( lt_parts[ 2 ] ) ) ) ).
+
+        ELSEIF lv_method = 'POST' AND lines( lt_parts ) = 3 AND lt_parts[ 1 ] = 'vendors' AND lt_parts[ 3 ] = 'confirm'.
+          DATA ls_confirmation_proof TYPE zcl_vob_vendor_service=>ty_confirmation_proof.
+          /ui2/cl_json=>deserialize( EXPORTING json = lv_body pretty_name = /ui2/cl_json=>pretty_mode-camel_case CHANGING data = ls_confirmation_proof ).
+          DATA(ls_confirmation_result) = lo_service->confirm_vendor(
+            iv_lifnr = CONV lifnr( lt_parts[ 2 ] ) is_proof = ls_confirmation_proof ).
+          reply( io_server = server
+            iv_status = COND #( WHEN ls_confirmation_result-has_errors = abap_true THEN 422 ELSE 200 )
+            iv_json = to_json( ls_confirmation_result ) ).
+
+        ELSEIF lv_method = 'GET' AND lines( lt_parts ) = 3 AND lt_parts[ 1 ] = 'vendors' AND lt_parts[ 3 ] = 'confirmation'.
+          " VERIFY IN DEV: IF_HTTP_REQUEST->GET_FORM_FIELD returns URL query parameters on this ECC ICM build.
+          DATA(ls_confirmation_query) = VALUE zcl_vob_vendor_service=>ty_confirmation_proof(
+            request_id = server->request->get_form_field( 'requestId' )
+            request_number = server->request->get_form_field( 'requestNumber' )
+            company_code = server->request->get_form_field( 'companyCode' )
+            payload_sha256 = server->request->get_form_field( 'fingerprint' ) ).
+          DATA(ls_confirmation_state) = lo_service->confirmation_state(
+            iv_lifnr = CONV lifnr( lt_parts[ 2 ] ) is_proof = ls_confirmation_query ).
+          reply( io_server = server iv_status = 200 iv_json = to_json( ls_confirmation_state ) ).
 
         ELSEIF lv_method = 'POST' AND lines( lt_parts ) = 3 AND lt_parts[ 1 ] = 'vendors' AND lt_parts[ 3 ] = 'attachments'.
           DATA(ls_attachment) = lo_service->add_attachment( iv_lifnr = CONV lifnr( lt_parts[ 2 ] ) iv_json = lv_body ).

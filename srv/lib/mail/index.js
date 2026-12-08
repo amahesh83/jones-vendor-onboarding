@@ -12,7 +12,21 @@ const cds = require('@sap/cds')
 const { T } = require('./templates')
 const { iso, now, settings, isProduction, fail } = require('../util')
 
-const kind = () => cds.env.requires?.vob?.mail || 'local'
+const configuredKind = () => cds.env.requires?.vob?.mail || 'local'
+const testMailboxAllowed = () => !isProduction() || (process.env.VOB_ENVIRONMENT === 'nonprod' && process.env.VOB_ALLOW_TEST_MAILBOX === 'true')
+
+async function mode () {
+  const row = await SELECT.one.from('jones.vob.Settings').where({ name: 'mailMode' })
+  const selected = row?.value
+  if (selected === 'actual') return 'actual'
+  if (selected === 'test' && testMailboxAllowed()) return 'test'
+  const baseKind = configuredKind()
+  return baseKind === 'local' && testMailboxAllowed() ? 'test' : 'actual'
+}
+
+async function activeKind () {
+  return (await mode()) === 'test' ? 'local' : 'graph'
+}
 
 async function sendGraph ({ to, subject, html }) {
   const graph = await cds.connect.to('vob-graph')
@@ -35,9 +49,9 @@ async function send ({ to, template, data, requestId, actionUrl, code, throwOnFa
   const recipients = (Array.isArray(to) ? to : [to]).filter(Boolean)
   if (!recipients.length) return
   const { subject, html, text } = T[template](data)
-  const k = kind()
-  if (k === 'local' && isProduction() && !cds.env.requires?.vob?.allowMocksInProduction) {
-    throw new Error('The local mail adapter must not run in production. Set cds.requires.vob.mail = "graph".')
+  const k = await activeKind()
+  if (k === 'local' && isProduction() && !testMailboxAllowed()) {
+    throw new Error('The test mailbox is unavailable in this deployment. Use actual email or ask an administrator to enable it for non-production.')
   }
   const row = {
     ID: cds.utils.uuid(), request_ID: requestId || null, toAddress: recipients.join(', '), subject, template,
@@ -65,4 +79,4 @@ async function roleRecipients (role) {
   return rows.map(r => r.email)
 }
 
-module.exports = { send, roleRecipients, kind }
+module.exports = { send, roleRecipients, kind: activeKind, mode, testMailboxAllowed }

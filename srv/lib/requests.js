@@ -13,6 +13,7 @@ const files = require('./files')
 const { sap } = require('./sap')
 const { buildVendorPayload } = require('./sap/mapping')
 const { plainEnglish } = require('./sap/errors')
+const { requireCreationResult, verifyVendor } = require('./sap/verification')
 const { buildFin010 } = require('./pdf')
 
 const { fail, iso, now } = U
@@ -156,6 +157,7 @@ async function createInvite (actor, input) {
     requesterId: actor.id, requesterName: actor.name, requesterEmail: actor.email,
     businessReason: String(input.businessReason).trim().slice(0, 500),
     accountType: input.accountType, paymentTerms: input.paymentTerms, currency,
+    documentPolicySnapshot: JSON.stringify(cfg.docTypes.map(d => ({ code: d.code, label: d.label, help: d.help, needsValidUntil: !!d.needsValidUntil, requiredFor: d.requiredFor, countries: d.countries, sortOrder: d.sortOrder }))),
     vendorContactName: String(input.vendorContactName).trim().slice(0, 120), vendorEmail: email,
     companyName: String(input.companyName).trim().replace(/\s+/g, ' ').slice(0, 140), country,
     accountHolder: null,
@@ -164,7 +166,7 @@ async function createInvite (actor, input) {
   const link = await sendInvite(r, cfg)
   await U.audit(r.ID, actor, 'INVITED', `Invited ${r.vendorContactName} <${email}> as ${byCode(cfg.accountTypes, r.accountType).label}`)
   const result = { ID: r.ID, requestNumber: r.requestNumber }
-  if (mail.kind() === 'local') result.devLink = link
+  if (await mail.kind() === 'local') result.devLink = link
   return result
 }
 
@@ -184,7 +186,7 @@ async function resendInvite (actor, id) {
   }
   const link = await sendInvite(r, cfg)
   await U.audit(id, actor, 'INVITE_RESENT', `Sent a new link to ${r.vendorEmail}. Older links no longer work.`)
-  return mail.kind() === 'local' ? { devLink: link } : {}
+  return await mail.kind() === 'local' ? { devLink: link } : {}
 }
 
 async function changeVendorEmail (actor, id, email) {
@@ -199,7 +201,7 @@ async function changeVendorEmail (actor, id, email) {
   await UPDATE(E.R).set({ vendorEmail: r.vendorEmail }).where({ ID: id })
   const link = await sendInvite(r, cfg)
   await U.audit(id, actor, 'EMAIL_CHANGED', `Vendor email changed from ${old} to ${r.vendorEmail}; new link sent`)
-  return mail.kind() === 'local' ? { devLink: link } : {}
+  return await mail.kind() === 'local' ? { devLink: link } : {}
 }
 
 async function cancel (actor, id, reason) {
@@ -225,6 +227,7 @@ async function vendorView (r) {
   const cfg = await config()
   const nextReview = W.routeStep(r)
   const ctx = ctxFor(r, cfg)
+  const docTypes = requestDocumentPolicy(r, cfg)
   const at = byCode(cfg.accountTypes, r.accountType)
   const st = vendorStatus(r)
   const data = {}
@@ -257,9 +260,9 @@ async function vendorView (r) {
     submittedAt: r.submittedAt,
     lastSavedAt: r.lastSavedAt,
     documents: docs.filter(d => d.scanStatus !== 'INFECTED'),
-    documentTypes: V.visibleDocTypes(cfg.docTypes, ctx).map(d => ({
+    documentTypes: V.visibleDocTypes(docTypes, ctx).map(d => ({
       code: d.code, label: d.label, help: d.help, needsValidUntil: !!d.needsValidUntil,
-      required: V.requiredDocTypes(cfg.docTypes, ctx).some(x => x.code === d.code),
+      required: V.requiredDocTypes(docTypes, ctx).some(x => x.code === d.code),
     })),
     countries: cfg.countries.map(c => ({ code: c.code, name: c.name, defaultCurrency: c.defaultCurrency })),
     supportEmail: cfg.settings.supportEmail,
@@ -307,7 +310,8 @@ async function uploadDocument (r, input, actor) {
   assertEditable(r)
   const cfg = await config()
   const ctx = ctxFor(r, cfg)
-  const type = V.visibleDocTypes(cfg.docTypes, ctx).find(d => d.code === input.docType)
+  const docTypes = requestDocumentPolicy(r, cfg)
+  const type = V.visibleDocTypes(docTypes, ctx).find(d => d.code === input.docType)
   if (!type) fail(400, 'BAD_TYPE', 'Unknown document type.')
   let validUntil = null
   if (type.needsValidUntil) {
@@ -345,14 +349,26 @@ async function removeDocument (r, docId, actor) {
 
 function missingDocuments (r, cfg, docs) {
   const ctx = ctxFor(r, cfg)
+  const docTypes = requestDocumentPolicy(r, cfg)
   const today = new Date().toISOString().slice(0, 10)
   const out = []
-  for (const t of V.requiredDocTypes(cfg.docTypes, ctx)) {
+  for (const t of V.requiredDocTypes(docTypes, ctx)) {
     const d = docs.find(x => x.docType === t.code && x.scanStatus === 'CLEAN')
     if (!d) out.push({ code: t.code, label: t.label, problem: 'missing' })
     else if (t.needsValidUntil && d.validUntil && String(d.validUntil) < today) out.push({ code: t.code, label: t.label, problem: 'expired' })
   }
   return out
+}
+
+function requestDocumentPolicy (r, cfg) {
+  if (r.documentPolicySnapshot) {
+    try {
+      const snapshot = JSON.parse(r.documentPolicySnapshot)
+      if (Array.isArray(snapshot)) return snapshot
+    } catch {}
+  }
+  // Requests created before document policies were snapshotted retain the legacy live configuration behavior.
+  return cfg.docTypes
 }
 
 /** Duplicate checks: SAP (adapter) and open requests. */
@@ -450,6 +466,37 @@ async function bankConfirmed (r, actor) {
 async function canAct (actor, r, decisions) {
   const checks = await SELECT.from(E.B).where({ request_ID: r.ID, round: r.round })
   return W.canAct(actor, r, decisions, checks)
+}
+
+async function updateVendorTax (actor, id, input) {
+  const r = await load(id)
+  if (r.status.startsWith('PENDING_')) {
+    const can = await canAct(actor, r, await decisionsOf(id))
+    if (!can.ok || can.step?.code === 'REQUESTER') fail(403, 'NOT_ALLOWED', can.reason || 'Only an assigned approver can correct tax details.')
+  } else if (r.status === 'SAP_ERROR') {
+    if (!isAdmin(actor)) fail(403, 'NOT_ALLOWED', 'Only a master data admin can correct data after an SAP error.')
+  } else fail(409, 'WRONG_STATUS', 'Tax details can only be corrected by the active approver or an admin handling an SAP error.')
+
+  if (!input || input.vatNumber === undefined) fail(422, 'INVALID', 'Enter the corrected VAT number.', { errors: { vatNumber: 'Enter the corrected VAT number.' } })
+  const value = V.normalizeVat(input.vatNumber)
+  const formatError = V.checkVatFormat(value, r.country)
+  const error = V.checkVat(value, r.country)
+  const allowChecksumOverride = input.allowChecksumOverride === true && r.country === 'IE' && !formatError
+  if (formatError || (error && !allowChecksumOverride)) {
+    const message = formatError || error
+    fail(422, 'INVALID', 'Please correct the VAT number.', { errors: { vatNumber: message } })
+  }
+  if (value === V.normalizeVat(r.vatNumber || '')) return { changed: false }
+
+  await UPDATE(E.R).set({ vatNumber: value, sapSimulatedOk: false }).where({ ID: id })
+  const updated = { ...r, vatNumber: value, sapSimulatedOk: false }
+  const { result, blocking } = await runChecks(updated)
+  await UPDATE(E.R).set({ duplicatesJson: JSON.stringify(result), duplicateBlocking: blocking }).where({ ID: id })
+  await U.audit(id, actor, 'TAX_DATA_CHANGED', 'Approver corrected vendor tax data', {
+    changes: [{ field: 'vatNumber', from: r.vatNumber || '', to: value }],
+    checksumOverride: allowChecksumOverride,
+  })
+  return { changed: true }
 }
 
 async function decide (actor, id, action, payload = {}) {
@@ -578,15 +625,27 @@ async function recordBankVerification (actor, id, input) {
 
 function financeDefaults (r, cfg) {
   const at = byCode(cfg.accountTypes, r.accountType)
-  const cc = cfg.companyCodes.find(c => c.code === r.companyCode)
+  // Synthetic values keep the local/demo journey runnable. They are returned
+  // only by the mock SAP profile and must never be used by the HTTP adapter.
+  const mockSap = cds.env.requires?.vob?.sap === 'mock'
   const whtType = r.whtType ?? (at?.subcontractor ? (r.country === 'GB' ? 'CI' : at.whtType) : null)
+  const configuredRecon = at?.reconAccount && !/^0+$/.test(at.reconAccount) ? at.reconAccount : ''
+  const savedPaymentMethods = (r.paymentMethods === 'NT60' || cfg.paymentTerms.some(t => t.sapKey && t.sapKey === r.paymentMethods)) ? '' : r.paymentMethods
   return {
-    reconAccount: r.reconAccount || at?.reconAccount || '',
-    paymentMethods: r.paymentMethods || (r.country === 'IE' || r.country === 'GB' ? 'T' : 'U'),
+    reconAccount: r.reconAccount && !/^0+$/.test(r.reconAccount) ? r.reconAccount : configuredRecon || (mockSap ? '9999999999' : ''),
+    // Older screens persisted NT60 into paymentMethods. Move that legacy value
+    // to the dedicated terms field so it is never sent as ZWELS.
+    paymentMethods: savedPaymentMethods || (mockSap ? 'T' : ''),
+    financePaymentTerm: r.financePaymentTerm || (mockSap ? 'NT60' : ''),
+    purchasingPaymentTerm: r.purchasingPaymentTerm || (mockSap ? 'NT60' : ''),
+    sortKey: r.sortKey || '',
+    checkDoubleInvoice: r.checkDoubleInvoice == null ? null : r.checkDoubleInvoice === true,
     whtType: whtType || '',
     whtCode: r.whtCode || '',
-    purchasingOrg: r.purchasingOrg || cc?.purchasingOrg || '',
-    grBasedIv: r.grBasedIv !== false,
+    // Owner policy overrides legacy request/configuration values on every transfer.
+    purchasingOrg: '0002',
+    grBasedIv: r.grBasedIv == null ? (mockSap ? true : null) : r.grBasedIv === true,
+    automaticPurchaseOrder: r.automaticPurchaseOrder == null ? (mockSap ? true : null) : r.automaticPurchaseOrder === true,
     createMissingBank: !!r.createMissingBank,
   }
 }
@@ -602,17 +661,82 @@ async function setFinanceData (actor, id, input) {
   const cfg = await config()
   const patch = {}
   const errors = {}
+  let liveFinanceLookups
+  const financeLookups = () => {
+    if (!liveFinanceLookups) liveFinanceLookups = sap().lookups({ country: r.country, companyCode: r.companyCode, purchasingOrg: '0002' })
+    return liveFinanceLookups
+  }
   if (input.reconAccount !== undefined) { if (!/^\d{1,10}$/.test(String(input.reconAccount))) errors.reconAccount = 'Reconciliation accounts are up to 10 digits.'; else patch.reconAccount = String(input.reconAccount) }
-  if (input.paymentMethods !== undefined) { if (!/^[A-Z0-9]{0,10}$/i.test(String(input.paymentMethods))) errors.paymentMethods = 'Use payment method letters only, for example T.'; else patch.paymentMethods = String(input.paymentMethods).toUpperCase() }
-  if (input.purchasingOrg !== undefined) { if (!/^[A-Z0-9]{0,4}$/i.test(String(input.purchasingOrg))) errors.purchasingOrg = 'A purchasing org has up to 4 characters.'; else patch.purchasingOrg = String(input.purchasingOrg).toUpperCase() }
+  if (input.paymentMethods !== undefined) {
+    const value = String(input.paymentMethods).toUpperCase()
+    if (!/^[A-Z0-9]{0,10}$/i.test(value)) errors.paymentMethods = 'Use payment method letters only, for example T.'
+    else if (value === 'NT60' || cfg.paymentTerms.some(t => t.sapKey && t.sapKey === value)) errors.paymentMethods = 'This is a payment terms key, not a payment method. Choose the separate payment terms field.'
+    else if (!value) patch.paymentMethods = ''
+    else {
+      try {
+        const live = await financeLookups()
+        const methods = live.reconAccounts?.paymentMethods || []
+        if (methods.some(method => String(method.value).toUpperCase() === value)) patch.paymentMethods = value
+        else errors.paymentMethods = `Payment method ${value} is not configured for company code ${r.companyCode} in SAP.`
+      } catch {
+        errors.paymentMethods = 'Could not verify this payment method against SAP. Reload the request and try again.'
+      }
+    }
+  }
+  if (input.financePaymentTerm !== undefined) {
+    const value = String(input.financePaymentTerm).toUpperCase()
+    if (!value) errors.financePaymentTerm = 'Choose a payment term configured in SAP.'
+    else {
+      try {
+        const live = await financeLookups()
+        if ((live.reconAccounts?.paymentTerms || []).some(term => String(term.code).toUpperCase() === value)) patch.financePaymentTerm = value
+        else errors.financePaymentTerm = `Payment term ${value} is not present in SAP table T052.`
+      } catch {
+        errors.financePaymentTerm = 'Could not verify this payment term against SAP. Reload the request and try again.'
+      }
+    }
+  }
+  if (input.purchasingPaymentTerm !== undefined) {
+    const value = String(input.purchasingPaymentTerm).toUpperCase()
+    if (!value) errors.purchasingPaymentTerm = 'Choose a payment term configured in SAP.'
+    else {
+      try {
+        const live = await financeLookups()
+        if ((live.reconAccounts?.paymentTerms || []).some(term => String(term.code).toUpperCase() === value)) patch.purchasingPaymentTerm = value
+        else errors.purchasingPaymentTerm = `Payment term ${value} is not present in SAP table T052.`
+      } catch {
+        errors.purchasingPaymentTerm = 'Could not verify this payment term against SAP. Reload the request and try again.'
+      }
+    }
+  }
+  if (input.sortKey !== undefined) {
+    const value = String(input.sortKey).toUpperCase()
+    if (!value) errors.sortKey = 'Choose a company-code sort key from SAP.'
+    else {
+      try {
+        const live = await financeLookups()
+        if ((live.reconAccounts?.sortKeys || []).some(item => String(item.value).toUpperCase() === value)) patch.sortKey = value
+        else errors.sortKey = `Sort key ${value} is not found in company code ${r.companyCode} vendor records.`
+      } catch {
+        errors.sortKey = 'Could not verify this sort key against SAP. Reload the request and try again.'
+      }
+    }
+  }
+  patch.purchasingOrg = '0002'
   if (input.whtType !== undefined || input.whtCode !== undefined) {
     const t = input.whtType ?? r.whtType, c = input.whtCode ?? r.whtCode
     if (c && !cfg.whtCodes.find(w => w.companyCode === r.companyCode && w.whtType === t && w.code === c)) errors.whtCode = 'Choose a withholding tax code from the list.'
     else { patch.whtType = t || null; patch.whtCode = c || null }
   }
   if (input.grBasedIv !== undefined) patch.grBasedIv = !!input.grBasedIv
+  if (input.automaticPurchaseOrder !== undefined) patch.automaticPurchaseOrder = !!input.automaticPurchaseOrder
+  if (input.checkDoubleInvoice !== undefined) patch.checkDoubleInvoice = !!input.checkDoubleInvoice
   if (input.createMissingBank !== undefined) patch.createMissingBank = !!input.createMissingBank
-  if (Object.keys(errors).length) fail(422, 'INVALID', 'Please check the finance data.', { errors })
+  if (Object.keys(errors).length) {
+    // Log which fields failed, never the submitted finance/bank values.
+    LOG.warn('FINANCE_DATA_REJECTED', JSON.stringify({ requestId: id, fields: Object.keys(errors), errors }))
+    fail(422, 'INVALID', 'Please check the finance data.', { errors })
+  }
   patch.sapSimulatedOk = false
   await UPDATE(E.R).set(patch).where({ ID: id })
   await U.audit(id, actor, 'FINANCE_DATA', `Finance data updated (${Object.keys(patch).filter(k => k !== 'sapSimulatedOk').join(', ')})`)
@@ -624,11 +748,13 @@ async function payloadFor (r, cfg, testRun) {
   const decisions = await decisionsOf(r.ID)
   return buildVendorPayload({ ...r, ...f, approvals: decisions.filter(d => d.round === r.round && d.decision === 'APPROVED') }, {
     accountType: byCode(cfg.accountTypes, r.accountType), paymentTerm: byCode(cfg.paymentTerms, r.paymentTerms),
+    financePaymentTerm: f.financePaymentTerm,
+    purchasingPaymentTerm: f.purchasingPaymentTerm,
     companyCode: cfg.companyCodes.find(c => c.code === r.companyCode),
   }, { testRun })
 }
 
-async function simulate (actor, id) {
+async function simulate (actor, id, correlationId) {
   const r = await load(id)
   if (r.status === 'PENDING_FINANCE') {
     const can = await canAct(actor, r, await decisionsOf(id))
@@ -636,16 +762,29 @@ async function simulate (actor, id) {
   } else if (!(r.status === 'SAP_ERROR' && isAdmin(actor))) fail(409, 'WRONG_STATUS', 'Simulation is available at the finance step.')
   const cfg = await config()
   const payload = await payloadFor(r, cfg, true)
+  // The ECC endpoint validates VOB request identity and a SHA-256 proof for
+  // every call, including simulation. Test runs are rolled back in ABAP and
+  // never written to ZVOB_REQLOG, but still need a well-formed proof envelope.
+  payload.vobRequestId = r.ID
+  payload.confirmationFingerprint = U.sha256(JSON.stringify(payload))
   let out
   try {
     const res = await sap().createVendor(payload)
-    out = { ok: true, messages: res.messages || [], plain: 'SAP checked everything and found no errors. Nothing was saved.' }
+    out = { ok: true, kind: 'OK', remoteStatus: 200, correlationId, messages: res.messages || [], plain: 'SAP checked the submitted vendor fields against ECC in real time. No errors found; nothing was saved.' }
   } catch (e) {
-    out = { ok: false, messages: e.messages || [{ type: 'E', text: e.message }], plain: plainEnglish(e.messages || [{ type: 'E', text: e.message }]) }
+    const messages = (e.messages || [{ type: 'E', id: 'SAP', text: e.message || 'SAP rejected the supplied data.' }]).map(m => ({
+      type: String(m.type || 'E').slice(0, 1), id: String(m.id || '').slice(0, 12), number: String(m.number || '').slice(0, 12),
+      field: String(m.field || '').slice(0, 120), text: redactKnownBankValues(String(m.text || 'SAP rejected the supplied data.').slice(0, 1000), r),
+    }))
+    const plain = redactKnownBankValues(plainEnglish(messages), r)
+    out = { ok: false, kind: e.kind || 'UNKNOWN', remoteStatus: e.remoteStatus || null, correlationId, messages, plain }
+    // Deliberately log only a redacted summary. Never log SDK exceptions,
+    // request payloads, authorization headers or raw vendor/bank values.
+    LOG.error(`SAP_SIMULATION_FAILED ${JSON.stringify({ correlationId, requestId: id, requestNumber: r.requestNumber, kind: out.kind, remoteStatus: out.remoteStatus, messages: messages.map(({ type, id, number, field, text }) => ({ type, id, number, field, text })) })}`)
   }
   out.at = iso(now())
   await UPDATE(E.R).set({ sapSimulatedOk: out.ok, sapSimulatedAt: out.at, sapSimulationJson: JSON.stringify(out) }).where({ ID: id })
-  await U.audit(id, actor, 'SAP_SIMULATED', out.ok ? 'SAP simulation passed' : `SAP simulation failed: ${out.plain}`)
+  await U.audit(id, actor, 'SAP_SIMULATED', out.ok ? 'SAP simulation passed' : `SAP simulation failed: ${out.plain}`, { kind: out.kind, remoteStatus: out.remoteStatus, correlationId: out.correlationId, fields: out.messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field, text: m.text })) })
   return out
 }
 
@@ -663,10 +802,46 @@ async function justifyDuplicate (actor, id, text) {
 async function retry (actor, id, input = {}) {
   if (!isAdmin(actor)) fail(403, 'NOT_ALLOWED', 'Only a master data admin can retry SAP creation.')
   const r = await load(id)
-  if (r.status !== 'SAP_ERROR' && r.status !== 'CREATED') fail(409, 'WRONG_STATUS', 'Only requests with an SAP error can be retried.')
-  if (r.status === 'CREATED') return { status: 'CREATED', vendorNumber: r.sapVendorNumber, result: 'ALREADY_CREATED' }
+  if (['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(r.status)) {
+    if (!r.sapVendorNumber) fail(409, 'SAP_OUTCOME_UNKNOWN', 'The vendor number is missing. Check the ECC request and application logs before retrying.')
+    const existingJob = await SELECT.one.from('jones.vob.SapCreationJobs').columns('state').where({ requestId: id })
+    if (['READY', 'WORKING'].includes(existingJob?.state)) fail(409, 'RETRY_PENDING', 'SAP confirmation is already queued or running.')
+    try { await verifyVendor(sap(), r.sapVendorNumber) } catch { fail(503, 'SAP_OUTCOME_UNKNOWN', 'SAP did not confirm the existing vendor. No action was queued; ask the SAP administrator to investigate.') }
+    const changed = await UPDATE(E.R).set({ status: 'CONFIRMATION_PENDING' }).where({ ID: id, status: { in: ['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'] } })
+    if (!changed) fail(409, 'RETRY_PENDING', 'This confirmation is already being retried.')
+    await U.audit(id, actor, 'SAP_CONFIRMATION_RETRY', 'Admin queued standard SAP confirmation for the existing vendor; creation will not be repeated.', { vendorNumber: r.sapVendorNumber })
+    const queued = await require('./sap/creation-queue').retryFailed(id)
+    if (!queued) await require('./sap/creation-queue').enqueue(id)
+    return { status: 'CONFIRMATION_PENDING', startCreation: true, confirmationOnly: true }
+  }
+  if (r.status !== 'SAP_ERROR' && r.status !== 'CREATED') fail(409, 'WRONG_STATUS', 'Only SAP errors or unconfirmed vendor creations can be retried.')
+  if (r.sapVendorNumber) {
+    try {
+      await verifyVendor(sap(), r.sapVendorNumber)
+    } catch (e) {
+      if (e.kind === 'TRANSIENT') fail(503, 'SAP_OUTCOME_UNKNOWN', 'SAP is unavailable. The vendor could not be checked; no reprocessing was queued. Try again when SAP is available.')
+      if (e.kind !== 'BUSINESS' || !e.messages?.some(m => m.id === 'VOB' && m.number === 'MISSING')) fail(503, 'SAP_OUTCOME_UNKNOWN', 'SAP did not provide a definitive vendor lookup result. No reprocessing was queued; ask the SAP administrator to investigate.')
+      const duplicates = await sap().duplicates({ companyCode: r.companyCode, name: r.companyName, postCode: r.postCode, country: r.country, vatNumber: r.notVatRegistered ? '' : r.vatNumber, iban: r.iban })
+      if (duplicates.matches?.length) fail(409, 'ECC_VENDOR_EXISTS', 'A matching vendor is already present in ECC. Make changes directly in ECC; reprocessing is blocked.')
+      if (r.status === 'CREATED') {
+        await UPDATE(E.R).set({ status: 'SAP_ERROR', closedAt: null, createdInSapAt: null, pdfAttached: false,
+        sapMessagesJson: JSON.stringify({ kind: 'UNCONFIRMED', plain: e.message, messages: e.messages }) }).where({ ID: id, status: 'CREATED' })
+        await U.audit(id, actor, 'SAP_RECONCILIATION_FAILED', '', { previousVendorNumber: r.sapVendorNumber, fromStatus: 'CREATED', toStatus: 'SAP_ERROR' })
+        return { status: 'SAP_ERROR', result: 'UNCONFIRMED' }
+      }
+      // Explicit absence is required; a timeout never reaches this recovery branch.
+      if (input.createMissingBank !== undefined || input.reconAccount !== undefined) await setFinanceData(actor, id, input)
+      const changed = await UPDATE(E.R).set({ status: 'CREATING', sapRecoveryRequested: true, currentStep: null, stepSince: iso(now()) }).where({ ID: id, status: 'SAP_ERROR' })
+      if (!changed) fail(409, 'RETRY_PENDING', 'This request is already being reprocessed.')
+      await U.audit(id, actor, 'SAP_RETRY', '', { previousVendorNumber: r.sapVendorNumber, fromStatus: 'SAP_ERROR', toStatus: 'CREATING' })
+      await require('./sap/creation-queue').enqueue(id)
+      return { status: 'CREATING', startCreation: true }
+    }
+    fail(409, 'ECC_VENDOR_EXISTS', `Vendor ${r.sapVendorNumber} is already present in ECC. Make changes directly in ECC; reprocessing is blocked.`)
+  }
   if (input.createMissingBank !== undefined || input.reconAccount !== undefined) await setFinanceData(actor, id, input)
-  await UPDATE(E.R).set({ status: 'CREATING', currentStep: null, stepSince: iso(now()) }).where({ ID: id, status: 'SAP_ERROR' })
+  const changed = await UPDATE(E.R).set({ status: 'CREATING', sapRecoveryRequested: true, currentStep: null, stepSince: iso(now()) }).where({ ID: id, status: 'SAP_ERROR' })
+  if (!changed) fail(409, 'RETRY_PENDING', 'This request is already being reprocessed.')
   await U.audit(id, actor, 'SAP_RETRY', 'Retrying SAP creation')
   await require('./sap/creation-queue').enqueue(id)
   return { status: 'CREATING', startCreation: true }
@@ -705,30 +880,49 @@ async function createInSap (id, { attempt = 1 } = {}) {
   const tx = fn => cds.tx(fn)
   const r = await tx(() => SELECT.one.from(E.R).where({ ID: id }))
   if (!r || r.status !== 'CREATING') return
+  if (r.purchasingOrg !== '0002') {
+    await tx(async () => {
+      await UPDATE(E.R).set({ purchasingOrg: '0002' }).where({ ID: id, status: 'CREATING' })
+      await U.audit(id, U.SYSTEM, 'PURCHASING_ORG_FIXED', 'Purchasing organisation set to the required 0002 before SAP transfer')
+    })
+    r.purchasingOrg = '0002'
+  }
   const cfg = await tx(() => config())
   const payload = await tx(() => payloadFor(r, cfg, false))
+  payload.recoverMissingVendor = !!r.sapRecoveryRequested
+  // Keep the human request number used for ECC idempotency and the CAP UUID
+  // used for cross-system proof distinct in SAP's request log.
+  payload.vobRequestId = r.ID
+  const createFingerprint = U.sha256(JSON.stringify(payload))
+  payload.confirmationFingerprint = createFingerprint
   let result, error
   try {
     result = await sap().createVendor(payload)
+    requireCreationResult(result)
+    await verifyVendor(sap(), result.vendorNumber)
   } catch (e) {
     error = e
     await tx(() => UPDATE(E.R).set({ sapAttempts: (r.sapAttempts || 0) + 1 }).where({ ID: id }))
     if (e.kind === 'TRANSIENT' && attempt < delays().length) throw e
   }
   if (error) {
-    const messages = error.messages || [{ type: 'E', text: error.message }]
-    const plain = plainEnglish(messages)
+    const messages = (error.messages || [{ type: 'E', text: error.message || 'SAP rejected the supplied data.' }]).map(m => ({ ...m, text: redactKnownBankValues(String(m.text || '').slice(0, 1000), r) }))
+    const plain = redactKnownBankValues(plainEnglish(messages), r)
     await tx(async () => {
       await UPDATE(E.R).set({ status: 'SAP_ERROR', sapMessagesJson: JSON.stringify({ messages, plain, kind: error.kind || 'UNKNOWN' }) }).where({ ID: id })
-      await U.audit(id, U.SYSTEM, 'SAP_ERROR', plain, { messages })
+      await U.audit(id, U.SYSTEM, 'SAP_ERROR', plain, { kind: error.kind || 'UNKNOWN', remoteStatus: error.remoteStatus || null, fields: messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field, text: m.text })) })
       const link = `${base(cfg)}/internal/#/admin/sap-errors`
       await mail.send({ to: await mail.roleRecipients(W.ROLES.ADMIN), template: 'sapError', requestId: id, actionUrl: link, data: { companyName: r.companyName, ref: r.requestNumber, message: plain, link } })
     })
     return
   }
   await tx(async () => {
-    await UPDATE(E.R).set({ status: 'CREATED', sapVendorNumber: result.vendorNumber, createdInSapAt: iso(now()), closedAt: iso(now()), currentStep: null, sapMessagesJson: JSON.stringify({ messages: result.messages, result: result.result }) }).where({ ID: id })
-    await U.audit(id, U.SYSTEM, 'CREATED', result.result === 'ALREADY_CREATED' ? `SAP already had vendor ${result.vendorNumber} for this request (no duplicate created)` : `Vendor ${result.vendorNumber} created in SAP company code ${r.companyCode}`)
+    if (r.sapVendorNumber && r.sapVendorNumber !== result.vendorNumber) {
+      await UPDATE(E.N).set({ status: 'SUPERSEDED' }).where({ request_ID: id, status: 'SENT', template: { in: ['createdRequester', 'createdVendor'] } })
+      await U.audit(id, U.SYSTEM, 'SAP_VENDOR_NUMBER_REPLACED', '', { previousVendorNumber: r.sapVendorNumber, confirmedVendorNumber: result.vendorNumber })
+    }
+    await UPDATE(E.R).set({ status: 'CONFIRMATION_PENDING', sapVendorNumber: result.vendorNumber, sapCreateFingerprint: createFingerprint, createdInSapAt: iso(now()), closedAt: null, currentStep: null, sapMessagesJson: JSON.stringify({ messages: result.messages, result: result.result }), sapConfirmationJson: JSON.stringify({ state: 'PENDING', vendorNumber: result.vendorNumber }) }).where({ ID: id })
+    await U.audit(id, U.SYSTEM, 'SAP_VENDOR_CREATED', result.result === 'ALREADY_CREATED' ? `SAP already had vendor ${result.vendorNumber} for this request; initial confirmation is pending.` : `Vendor ${result.vendorNumber} created in SAP company code ${r.companyCode}; initial confirmation is pending.`, { vendorNumber: result.vendorNumber })
   })
   // attachments: FIN-010 PDF + documents (failure here never undoes the creation)
   try {
@@ -747,6 +941,44 @@ async function createInSap (id, { attempt = 1 } = {}) {
     LOG.error('Attaching documents failed', e)
     await tx(() => U.audit(id, U.SYSTEM, 'ATTACH_FAILED', `The vendor was created, but attaching the documents in SAP failed: ${e.message}`))
   }
+}
+
+/** Confirm only a vendor already created and read back. The adapter must use
+ * a separately authenticated SAP principal and a standard SAP confirmation
+ * operation. This path never calls createVendor. */
+async function confirmInSap (id) {
+  const r = await cds.tx(() => SELECT.one.from(E.R).where({ ID: id }))
+  if (!r || !['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(r.status) || !r.sapVendorNumber) return
+  const [cfg, decisions] = await Promise.all([cds.tx(() => config()), decisionsOf(id)])
+  const route = W.routeFor(r)
+  const approved = new Set(decisions.filter(d => d.round === r.round && d.decision === 'APPROVED').map(d => d.step))
+  if (route.steps.some(s => !approved.has(s.code))) throw new Error('The saved approval route is incomplete; SAP confirmation was not attempted.')
+  const expectedPayload = await payloadFor(r, cfg, false)
+  expectedPayload.recoverMissingVendor = !!r.sapRecoveryRequested
+  expectedPayload.vobRequestId = r.ID
+  const payloadSha256 = U.sha256(JSON.stringify(expectedPayload))
+  if (!r.sapCreateFingerprint || payloadSha256 !== r.sapCreateFingerprint) throw new Error('The approved vendor data no longer matches the SAP creation snapshot. Review the vendor in ECC before confirmation.')
+  const proof = { requestId: r.ID, requestNumber: r.requestNumber, companyCode: r.companyCode, payloadSha256 }
+  const adapter = sap()
+  if (typeof adapter.confirmVendor !== 'function' || typeof adapter.getConfirmation !== 'function') {
+    const e = new Error('A separately authenticated standard SAP confirmation destination is not configured.')
+    e.kind = 'BUSINESS'
+    throw e
+  }
+  const result = await adapter.confirmVendor(r.sapVendorNumber, proof)
+  if (!result || result.result !== 'CONFIRMED' || String(result.vendorNumber || '').replace(/^0+/, '') !== String(r.sapVendorNumber).replace(/^0+/, '')) {
+    throw new Error('SAP did not confirm the sensitive-field change for the existing vendor.')
+  }
+  const state = await adapter.getConfirmation(r.sapVendorNumber, proof)
+  if (!state || state.sensitiveChangesConfirmed !== true || String(state.vendorNumber || '').replace(/^0+/, '') !== String(r.sapVendorNumber).replace(/^0+/, '')) {
+    throw new Error('SAP confirmation read-back did not verify the existing vendor state.')
+  }
+  await cds.tx(async () => {
+    const updated = await UPDATE(E.R).set({ status: 'CREATED', sapConfirmedAt: iso(now()), closedAt: iso(now()), sapConfirmationJson: JSON.stringify({ state: 'CONFIRMED', at: iso(now()), vendorNumber: r.sapVendorNumber }) }).where({ ID: id, status: { in: ['CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'] }, sapVendorNumber: r.sapVendorNumber })
+    if (!updated) fail(409, 'CONFIRMATION_RACE', 'The request changed during SAP confirmation. Check the request before retrying.')
+    await U.audit(id, U.SYSTEM, 'SAP_SENSITIVE_CONFIRMED', `SAP standard confirmation was read back successfully for vendor ${r.sapVendorNumber}.`, { vendorNumber: r.sapVendorNumber })
+    await U.audit(id, U.SYSTEM, 'CREATED', `Vendor ${r.sapVendorNumber} is ready after SAP creation and sensitive-field confirmation.`)
+  })
 }
 
 /** Retry created-number emails from the durable SAP job without calling SAP again. */
@@ -820,6 +1052,8 @@ function waitingOn (r) {
   if (step) return step.code === 'REQUESTER' ? r.requesterName : W.roleLabel(step.role)
   if (r.status === 'SAP_ERROR') return 'Master data admin'
   if (r.status === 'CREATING') return 'SAP'
+  if (r.status === 'CONFIRMATION_PENDING') return 'SAP confirmation'
+  if (r.status === 'CONFIRMATION_ERROR') return 'Master data admin'
   return ''
 }
 
@@ -853,7 +1087,7 @@ async function list (actor, { view = 'all', q = '' } = {}) {
   else if (view === 'open') out = out.filter(r => r.open)
   else if (view === 'created') out = out.filter(r => r.status === 'CREATED')
   else if (view === 'closed') out = out.filter(r => ['REJECTED', 'EXPIRED', 'CANCELLED'].includes(r.status))
-  else if (view === 'sap-errors') out = out.filter(r => r.status === 'SAP_ERROR')
+  else if (view === 'sap-errors') out = out.filter(r => ['SAP_ERROR', 'CONFIRMATION_ERROR'].includes(r.status))
   const term = String(q).trim().toLowerCase()
   if (term) out = out.filter(r => [r.companyName, r.requestNumber, r.vendorEmail, r.sapVendorNumber, r.requesterName].some(v => String(v || '').toLowerCase().includes(term)))
   return out
@@ -869,7 +1103,7 @@ async function dashboard (actor) {
   const groups = [
     { key: 'vendor', label: 'With the vendor', statuses: ['INVITED', 'IN_PROGRESS', 'RETURNED'] },
     ...W.STEPS.map(s => ({ key: s.code, label: s.short, statuses: [s.status] })),
-    { key: 'sap', label: 'SAP', statuses: ['CREATING', 'SAP_ERROR'] },
+    { key: 'sap', label: 'SAP', statuses: ['CREATING', 'SAP_ERROR', 'CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'] },
     { key: 'created', label: 'Created', statuses: ['CREATED'] },
   ]
   const events = await SELECT.from(E.A).columns('at', 'actorName', 'actorType', 'event', 'message', 'request_ID').orderBy('at desc').limit(14)
@@ -881,7 +1115,7 @@ async function dashboard (actor) {
       overSla: all.filter(r => r.overSla).length,
       createdThisMonth: created90.filter(r => String(r.createdInSapAt || '').startsWith(month)).length,
       avgDaysToCreate: avg === null ? null : Math.round(avg * 10) / 10,
-      sapErrors: all.filter(r => r.status === 'SAP_ERROR').length,
+      sapErrors: all.filter(r => ['SAP_ERROR', 'CONFIRMATION_ERROR'].includes(r.status)).length,
     },
     waiting: all.filter(r => r.canAct).slice(0, 8),
     mine: all.filter(r => r.requesterId === actor.id && r.open).slice(0, 6),
@@ -902,8 +1136,10 @@ function nextAction (r) {
     RETURNED: 'The vendor makes the requested changes and resubmits. All approval steps restart, including a fresh bank call-back.',
     SUBMITTED: 'The system checks the details and possible duplicates, then starts the saved approval route.',
     CREATING: 'The system creates the vendor in SAP. Usually a few moments; temporary failures are retried automatically.',
+    CONFIRMATION_PENDING: `Vendor ${r.sapVendorNumber || ''} exists in SAP. The system is completing the separate standard sensitive-field confirmation; the request is not marked ready until SAP confirms it.`,
+    CONFIRMATION_ERROR: `Vendor ${r.sapVendorNumber || ''} exists in SAP, but its sensitive-field confirmation is unconfirmed. An administrator can retry confirmation only; SAP vendor creation will not be repeated.`,
     SAP_ERROR: 'A master data administrator reviews the SAP error, corrects the allowed finance fields and retries. No completion time is guaranteed until the error is resolved.',
-    CREATED: `Vendor ${r.sapVendorNumber || ''} is ready. The vendor and requester are notified; the completed form and documents are attached in SAP.`,
+    CREATED: `Vendor ${r.sapVendorNumber || ''} is recorded as created. ${r.pdfAttached ? 'Documents are attached in SAP.' : 'Document attachment is not confirmed.'} Check the timeline for notification delivery.`,
     REJECTED: 'This request is closed. The requester sees the reason; the vendor receives a neutral update.',
     CANCELLED: 'This request is closed. The requester can send a new invitation if onboarding is still needed.',
     EXPIRED: 'The requester can resend the invitation to provide a fresh secure link.',
@@ -936,11 +1172,13 @@ async function detail (actor, id, { revealBank = false } = {}) {
   }
   // Audit prose and approval comments are free text. Treat them as potentially
   // sensitive unless the caller has the explicit bank-data permission.
-  const visibleEvents = reveal ? events : events.map(e => ({
+  const visibleEvents = events.map(e => ({
     ID: e.ID, at: e.at, actorType: e.actorType,
-    actorId: e.actorType === 'VENDOR' ? 'vendor' : e.actorId,
-    actorName: e.actorType === 'VENDOR' ? 'Vendor' : e.actorName,
-    event: e.event, message: U.auditMessage(e.event, e.message), details: null,
+    actorId: e.actorType === 'VENDOR' && !reveal ? 'vendor' : e.actorId,
+    actorName: e.actorType === 'VENDOR' && !reveal ? 'Vendor' : e.actorName,
+    event: e.event,
+    message: reveal ? e.message : U.auditMessage(e.event, e.message),
+    details: e.event === 'TAX_DATA_CHANGED' ? U.parseJson(e.details, null) : null,
   }))
   const visibleDecisions = reveal ? decisions : decisions.map(d => ({ ...d, comment: redactKnownBankValues(d.comment, r) }))
   const visibleBankChecks = reveal ? bankChecks : bankChecks.map(b => ({
@@ -952,9 +1190,21 @@ async function detail (actor, id, { revealBank = false } = {}) {
     if (!parsed) return null
     return {
       ok: typeof parsed.ok === 'boolean' ? parsed.ok : undefined,
-      at: parsed.at, kind: parsed.kind, result: parsed.result,
+      at: parsed.at, kind: parsed.kind, remoteStatus: parsed.remoteStatus, correlationId: parsed.correlationId, result: parsed.result,
       plain: redactKnownBankValues(parsed.plain, r),
-      messages: Array.isArray(parsed.messages) ? parsed.messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field })) : [],
+      messages: Array.isArray(parsed.messages) ? parsed.messages.map(m => ({ type: m.type, id: m.id, number: m.number, field: m.field, text: redactKnownBankValues(String(m.text || '').slice(0, 1000), r) })) : [],
+    }
+  }
+  let sapDiagnostics = U.parseJson(r.sapMessagesJson, null)
+  if (r.status === 'SAP_ERROR' && (!Array.isArray(sapDiagnostics?.messages) || sapDiagnostics.messages.length === 0)) {
+    // Older queue failures stored an empty message list. Give those existing
+    // requests an actionable diagnostic on read; never imply this is a SAP
+    // field validation message when ECC did not return one.
+    sapDiagnostics = {
+      ...(sapDiagnostics || {}),
+      kind: sapDiagnostics?.kind || 'WORKER',
+      plain: sapDiagnostics?.plain || 'SAP processing could not complete. An administrator should check the CAP application log using the request ID before retrying.',
+      messages: [{ type: 'E', id: 'VOB', number: 'WORKER', text: 'No SAP field messages were recorded for this failure. Check the CAP application log using the request ID before retrying.' }],
     }
   }
   const visibleDocuments = reveal ? documents : documents.map(d => d.docType === 'BANK_LETTER' ? { ...d, fileName: 'Bank evidence.pdf' } : d)
@@ -993,7 +1243,7 @@ async function detail (actor, id, { revealBank = false } = {}) {
       vendorContactName: r.vendorContactName, vendorEmail: r.vendorEmail, inviteExpiresAt: r.inviteExpiresAt,
       returnMessage: reveal ? r.returnMessage : redactKnownBankValues(r.returnMessage, r), returnSections: r.returnSections, rejectReason: reveal ? r.rejectReason : redactKnownBankValues(r.rejectReason, r),
       declarationName: r.declarationName, declarationAt: r.declarationAt,
-      sapVendorNumber: r.sapVendorNumber, createdInSapAt: r.createdInSapAt, pdfAttached: !!r.pdfAttached,
+      sapVendorNumber: r.sapVendorNumber, createdInSapAt: r.createdInSapAt, sapConfirmedAt: r.sapConfirmedAt, pdfAttached: !!r.pdfAttached,
       duplicateBlocking: !!r.duplicateBlocking, duplicateJustification: reveal ? r.duplicateJustification : redactKnownBankValues(r.duplicateJustification, r),
       countryName: byCode(cfg.countries, r.country)?.name,
     },
@@ -1002,7 +1252,8 @@ async function detail (actor, id, { revealBank = false } = {}) {
     data, bankRevealed: reveal, canSeeBank: canSeeBank(actor),
     duplicates: U.parseJson(r.duplicatesJson, null),
     simulation: reveal ? U.parseJson(r.sapSimulationJson, null) : safeDiagnostics(r.sapSimulationJson),
-    sap: reveal ? U.parseJson(r.sapMessagesJson, null) : safeDiagnostics(r.sapMessagesJson),
+    sap: reveal ? sapDiagnostics : safeDiagnostics(JSON.stringify(sapDiagnostics)),
+    sapConfirmation: reveal ? U.parseJson(r.sapConfirmationJson, null) : safeDiagnostics(r.sapConfirmationJson),
     finance: financeDefaults(r, cfg),
     steps, decisions: visibleDecisions, bankChecks: visibleBankChecks, documents: visibleDocuments, missingDocuments: missing, changes,
     bankChanged: changes.some(c => c.bank),
@@ -1012,10 +1263,11 @@ async function detail (actor, id, { revealBank = false } = {}) {
       sendBack: can.ok, reject: can.ok, why: can.ok ? undefined : (pendingStep ? can.reason : undefined),
       bankCheck: can.ok && (r.status === 'PENDING_BANK_CHECK' || (r.status === 'PENDING_FINANCE' && route.bankCheckMode === 'IN_FINANCE')),
       finance: (can.ok && r.status === 'PENDING_FINANCE') || (r.status === 'SAP_ERROR' && isAdmin(actor)),
+      vendorTaxEdit: (can.ok && can.step?.code !== 'REQUESTER' && r.status.startsWith('PENDING_')) || (r.status === 'SAP_ERROR' && isAdmin(actor)),
       simulate: (can.ok && r.status === 'PENDING_FINANCE') || (r.status === 'SAP_ERROR' && isAdmin(actor)),
       justify: can.ok && !!r.duplicateBlocking && !r.duplicateJustification,
       requesterEdit: can.ok && r.status === 'PENDING_REQUESTER',
-      retry: r.status === 'SAP_ERROR' && isAdmin(actor),
+      retry: ['SAP_ERROR', 'CREATED', 'CONFIRMATION_PENDING', 'CONFIRMATION_ERROR'].includes(r.status) && isAdmin(actor),
       adminReject: r.status === 'SAP_ERROR' && isAdmin(actor),
       resend: (owner || isAdmin(actor)) && ['INVITED', 'IN_PROGRESS', 'RETURNED', 'EXPIRED'].includes(r.status),
       changeEmail: (owner || isAdmin(actor)) && r.status === 'INVITED',
@@ -1025,7 +1277,7 @@ async function detail (actor, id, { revealBank = false } = {}) {
     },
     options: {
       accountTypes: cfg.accountTypes.map(a => ({ code: a.code, label: a.label })),
-      paymentTerms: cfg.paymentTerms.map(p => ({ code: p.code, label: p.label, requiresProcurement: !!p.requiresProcurement })),
+      paymentTerms: cfg.paymentTerms.map(p => ({ code: p.code, label: p.label, sapKey: p.sapKey, requiresProcurement: !!p.requiresProcurement, isDefault: !!p.isDefault })),
       currencies: cfg.currencies.map(c => ({ code: c.code, name: c.name })),
       whtCodes: cfg.whtCodes.filter(w => w.companyCode === r.companyCode),
       numberSources: NUMBER_SOURCES,
@@ -1111,6 +1363,6 @@ async function anonymiseClosed (cfg) {
 module.exports = {
   E, config, load, ctxFor, createInvite, resendInvite, changeVendorEmail, cancel,
   vendorView, saveSection, uploadDocument, removeDocument, submit, missingDocuments,
-  decide, recordBankVerification, setFinanceData, simulate, justifyDuplicate, retry, adminReject,
-  startCreation, createInSap, sendCreatedNotifications, idle, fin010, document, list, dashboard, detail, runJobs, vendorActor, financeDefaults, canSeeBank,
+  decide, recordBankVerification, updateVendorTax, setFinanceData, simulate, justifyDuplicate, retry, adminReject,
+  startCreation, createInSap, confirmInSap, sendCreatedNotifications, idle, fin010, document, list, dashboard, detail, runJobs, vendorActor, financeDefaults, canSeeBank,
 }

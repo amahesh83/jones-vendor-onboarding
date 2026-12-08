@@ -40,7 +40,9 @@ function buildVendorPayload (r, cfg = {}, { testRun = false } = {}) {
     },
     bank: {
       country: r.iban ? r.iban.slice(0, 2) : r.country,
-      bankKey: (derived && derived.sortCode) || r.sortCode || r.bic || '',
+      // BNKA-BANKL is a SAP bank key. BIC/SWIFT is BNKA-SWIFT and must never
+      // be substituted as a bank key when the local IBAN has no sort code.
+      bankKey: (derived && derived.sortCode) || r.sortCode || '',
       bankAccount: (derived && derived.accountNo) || r.bankAccountNo || '',
       iban: r.iban || '',
       swift: r.bic || '',
@@ -52,15 +54,18 @@ function buildVendorPayload (r, cfg = {}, { testRun = false } = {}) {
     companyData: {
       companyCode: r.companyCode,
       reconAccount: r.reconAccount || cfg.accountType?.reconAccount || '',
-      paymentTerms: cfg.paymentTerm?.sapKey || '',
+      paymentTerms: cfg.financePaymentTerm || '',
       paymentMethods: r.paymentMethods || '',
+      sortKey: r.sortKey || '',
+      checkDoubleInvoice: !!r.checkDoubleInvoice,
     },
     withholdingTax: wht,
     purchasing: {
-      purchasingOrg: r.purchasingOrg || cfg.companyCode?.purchasingOrg || '',
+      purchasingOrg: '0002',
       currency: r.currency,
-      paymentTerms: cfg.paymentTerm?.sapKey || '',
-      grBasedInvoiceVerification: r.grBasedIv !== false,
+      paymentTerms: cfg.purchasingPaymentTerm || '',
+      grBasedInvoiceVerification: !!r.grBasedIv,
+      automaticPurchaseOrder: !!r.automaticPurchaseOrder,
       salesPerson: r.salesContactName || '',
       phone: r.phone || '',
     },

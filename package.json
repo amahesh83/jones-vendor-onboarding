@@ -125,6 +125,13 @@
             "path": "/sap/zvob/v1"
           }
         },
+        "vob-ecc-confirmation": {
+          "kind": "rest",
+          "credentials": {
+            "destination": "VOB_ECC_CONFIRM",
+            "path": "/sap/zvob/v1"
+          }
+        },
         "vob-graph": {
           "kind": "rest",
           "credentials": {
@@ -136,6 +143,13 @@
       "kinds": {
         "audit-log-to-database": {
           "impl": "srv/lib/audit-log-to-database.js"
+        }
+      }
+    },
+    "[production]": {
+      "log": {
+        "levels": {
+          "remote": "silent"
         }
       }
     },

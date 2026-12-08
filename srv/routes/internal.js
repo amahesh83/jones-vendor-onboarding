@@ -29,6 +29,24 @@ router.get('/me', handle(async req => {
 }))
 router.get('/dashboard', handle(async req => R.dashboard(actorOf(req))))
 router.get('/config', handle(async req => { actorOf(req); return R.config() }))
+router.get('/sap-company-codes', handle(async req => {
+  const actor = actorOf(req)
+  if (![W.ROLES.REQUESTER, W.ROLES.FINANCE, W.ROLES.ADMIN].some(role => actor.roles.includes(role))) fail(403, 'NOT_ALLOWED', 'You are not allowed to view company-code reference data.')
+  return sap().companyCodes()
+}))
+router.get('/sap-lookups', handle(async req => {
+  const actor = actorOf(req)
+  if (![W.ROLES.BANK_CHECK, W.ROLES.FINANCE, W.ROLES.ADMIN].some(role => actor.roles.includes(role))) fail(403, 'NOT_ALLOWED', 'Finance or bank-verifier access is required for SAP reference data.')
+  const country = String(req.query.country || 'IE').toUpperCase()
+  const companyCode = String(req.query.companyCode || 'IE01').toUpperCase()
+  const purchasingOrg = '0002'
+  const bankKey = String(req.query.bankKey || '').toUpperCase()
+  if (!/^[A-Z]{2}$/.test(country)) fail(422, 'INVALID', 'Choose a valid two-letter country code.')
+  if (!/^[A-Z0-9]{4}$/.test(companyCode)) fail(422, 'INVALID', 'Choose a valid four-character company code.')
+  if (!/^[A-Z0-9]{4}$/.test(purchasingOrg)) fail(422, 'INVALID', 'Choose a valid four-character purchasing org.')
+  if (bankKey && !/^[A-Z0-9][A-Z0-9._-]{0,14}$/.test(bankKey)) fail(422, 'INVALID', 'Choose a valid SAP bank key.')
+  return sap().lookups({ country, companyCode, purchasingOrg, bankKey })
+}))
 router.get('/requests', handle(async req => R.list(actorOf(req), { view: req.query.view, q: req.query.q })))
 
 router.get('/requests/export.csv', async (req, res, next) => {
@@ -59,8 +77,14 @@ router.post('/requests/:id/approve', handle(async req => after(await R.decide(ac
 router.post('/requests/:id/send-back', handle(async req => R.decide(actorOf(req), req.params.id, 'sendBack', req.body || {})))
 router.post('/requests/:id/reject', handle(async req => R.decide(actorOf(req), req.params.id, 'reject', req.body || {})))
 router.post('/requests/:id/bank-verification', handle(async req => R.recordBankVerification(actorOf(req), req.params.id, req.body || {})))
+router.post('/requests/:id/vendor-tax', handle(async req => R.updateVendorTax(actorOf(req), req.params.id, req.body || {})))
 router.post('/requests/:id/finance', handle(async req => R.setFinanceData(actorOf(req), req.params.id, req.body || {})))
-router.post('/requests/:id/simulate', handle(async req => R.simulate(actorOf(req), req.params.id)))
+router.post('/requests/:id/simulate', handle(async req => {
+  const cds = require('@sap/cds')
+  const correlationId = String(req.headers['x-correlation-id'] || cds.utils.uuid()).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 80)
+  if (cds.context) cds.context.vobCorrelationId = correlationId
+  return R.simulate(actorOf(req), req.params.id, correlationId)
+}))
 router.post('/requests/:id/duplicate-justification', handle(async req => R.justifyDuplicate(actorOf(req), req.params.id, req.body?.text)))
 router.post('/requests/:id/retry', handle(async req => after(await R.retry(actorOf(req), req.params.id, req.body || {}), req.params.id)))
 router.post('/requests/:id/admin-reject', handle(async req => R.adminReject(actorOf(req), req.params.id, req.body?.reason)))
@@ -186,6 +210,32 @@ router.post('/admin/sap-ping', handle(async req => {
   }
 }))
 
+router.get('/admin/mail-mode', handle(async req => {
+  adminOnly(req)
+  const mail = require('../lib/mail')
+  return { mode: await mail.mode(), testAvailable: mail.testMailboxAllowed() }
+}))
+
+router.put('/admin/mail-mode', handle(async req => {
+  const actor = adminOnly(req)
+  const mode = req.body?.mode
+  if (!['actual', 'test'].includes(mode)) fail(422, 'INVALID', 'Choose actual email or the test mailbox.')
+  const mail = require('../lib/mail')
+  if (mode === 'test' && !mail.testMailboxAllowed()) fail(403, 'TEST_MAILBOX_DISABLED', 'The test mailbox is disabled for this deployment.')
+  await UPSERT.into('jones.vob.Settings').entries({ name: 'mailMode', value: mode, description: 'Outbound email delivery mode' })
+  await require('../lib/util').audit(null, actor, 'CONFIG_CHANGED', `Outbound email mode changed to ${mode}`)
+  return { mode, testAvailable: mail.testMailboxAllowed() }
+}))
+
+router.get('/admin/test-mailbox', handle(async req => {
+  adminOnly(req)
+  const mail = require('../lib/mail')
+  if (!mail.testMailboxAllowed() || await mail.mode() !== 'test') fail(404, 'NOT_FOUND', 'The test mailbox is not available.')
+  return SELECT.from('jones.vob.Notifications')
+    .columns('ID', 'request_ID', 'toAddress', 'subject', 'template', 'actionUrl', 'code', 'createdAt')
+    .where({ channel: 'local' }).orderBy('createdAt desc').limit(50)
+}))
+
 router.get('/admin/failed-notifications', handle(async req => {
   adminOnly(req)
   const rows = await SELECT.from('jones.vob.Notifications').columns('ID', 'request_ID', 'toAddress', 'subject', 'template', 'createdAt')
@@ -231,7 +281,31 @@ router.put('/admin/config/:table', handle(async req => {
     row.value = String(value)
   }
   if (req.params.table === 'Settings' && row.name === 'requesterReviewEnabled' && !['true', 'false'].includes(String(row.value))) fail(422, 'INVALID', 'Requester review must be true or false.')
+  if (req.params.table === 'Settings' && row.name === 'mailMode') {
+    if (!['actual', 'test'].includes(String(row.value))) fail(422, 'INVALID', 'Choose actual email or the test mailbox.')
+    if (row.value === 'test' && !require('../lib/mail').testMailboxAllowed()) fail(403, 'TEST_MAILBOX_DISABLED', 'The test mailbox is disabled for this deployment.')
+  }
   if (req.params.table === 'Settings' && row.name === 'privacyNoticeUrl' && row.value && !/^https:\/\/[^\s"'<>]+$/.test(String(row.value))) fail(422, 'INVALID', 'The privacy notice link must start with https:// (or be empty).')
+  if (req.params.table === 'DocumentTypes') {
+    if ('needsValidUntil' in row && typeof row.needsValidUntil !== 'boolean') fail(422, 'INVALID', 'Choose whether this document needs a valid-until date.')
+    if ('requiredFor' in row) {
+      const allowed = new Set(['ALL', 'NONE', 'SUB'])
+      const accountTypes = await SELECT.from('jones.vob.AccountTypes').columns('code')
+      for (const code of accountTypes.map(x => x.code)) allowed.add(code)
+      const selected = String(row.requiredFor || 'NONE').split(',').map(x => x.trim()).filter(Boolean)
+      if (!selected.length || new Set(selected).size !== selected.length || selected.some(x => !allowed.has(x)) || (selected.length > 1 && selected.some(x => ['ALL', 'NONE', 'SUB'].includes(x)))) {
+        fail(422, 'INVALID', 'Select All supplier types, no supplier types, Sub-contractors, or valid supplier-type codes.')
+      }
+      row.requiredFor = selected.join(',')
+    }
+    if ('countries' in row) {
+      const countries = await SELECT.from('jones.vob.Countries').columns('code')
+      const allowed = new Set(countries.map(x => x.code))
+      const selected = String(row.countries || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean)
+      if (new Set(selected).size !== selected.length || selected.some(x => !allowed.has(x))) fail(422, 'INVALID', 'Choose countries from the configured country list, or leave blank for all countries.')
+      row.countries = selected.join(',')
+    }
+  }
   const where = Object.fromEntries(def.key.map(k => [k, row[k]]))
   if (def.key.some(k => !String(row[k] ?? '').trim())) fail(422, 'INVALID', 'Key fields are required.')
   const set = Object.fromEntries(def.fields.filter(f => f in row).map(f => [f, row[f]]))

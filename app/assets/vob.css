@@ -482,6 +482,9 @@ input, select, textarea { border-color: var(--line); }
 .route-card, .next-step, .process-flow > li { border-radius: var(--radius); }
 .modal { border-radius: 18px; }
 
+.guided-note { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--brand); border-left-width: 4px; border-radius: 12px; background: var(--brand-soft); color: var(--ink); text-align: left; font-size: .9rem; line-height: 1.5; }
+.guide-focus { outline: 3px solid var(--brand); outline-offset: 4px; position: relative; z-index: 2; box-shadow: 0 0 0 7px color-mix(in srgb, var(--brand) 18%, transparent), var(--shadow); }
+
 @media (max-width: 1100px) {
   .staff-shell { grid-template-columns: 214px minmax(0, 1fr); }
   .staff-context { font-size: .68rem; }

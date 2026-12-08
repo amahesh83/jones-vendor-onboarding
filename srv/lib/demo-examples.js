@@ -4,7 +4,16 @@ const V = require('./validation')
 const { isProduction, fail } = require('./util')
 const { PDFDocument } = require('pdf-lib')
 function assertEnabled () {
-  if (isProduction() || !/dev-auth/.test(String(cds.env.requires?.auth?.impl || ''))) fail(404, 'NOT_FOUND', 'Not found.')
+  if (!syntheticDataEnabled()) fail(404, 'NOT_FOUND', 'Not found.')
+}
+function syntheticDataEnabled () {
+  const localDemo = !isProduction() && /dev-auth/.test(String(cds.env.requires?.auth?.impl || ''))
+  const optedInNonprod = process.env.VOB_ENVIRONMENT === 'nonprod' && process.env.VOB_ENABLE_SYNTHETIC_DATA === 'true'
+  return localDemo || optedInNonprod
+}
+function syntheticIeVat (digits) {
+  const sum = [...digits].reduce((total, digit, index) => total + Number(digit) * (8 - index), 0)
+  return `IE${digits}${'WABCDEFGHIJKLMNOPQRSTUV'[sum % 23]}`
 }
 function example ({ country = 'IE', companyName, duplicate = false, seed } = {}) {
   assertEnabled()
@@ -17,7 +26,7 @@ function example ({ country = 'IE', companyName, duplicate = false, seed } = {})
   return {
     company: { country: gb ? 'GB' : 'IE', companyName: name, street: '1 Example Street', district: 'Demo Business Park', city: gb ? 'London' : 'Dublin', postCode: gb ? 'SW1A 1AA' : 'D04 HN50', companyRegNo: gb ? '12345678' : '123456', phone: gb ? '+442079460000' : '+35315550100' },
     contacts: { accountsContactName: 'Taylor Example', accountsEmail: `accounts-${suffix}@example.test`, salesContactName: 'Alex Example', salesEmail: `sales-${suffix}@example.test` },
-    tax: { vatNumber: duplicate ? (gb ? 'GB123456789' : 'IE6388047V') : gb ? 'GB' + String(100000000 + number % 899999999) : 'IE' + String(1000000 + number % 8999999) + 'T', rctNumber: '1234567T', utrNumber: '1234567890', cisNumber: 'DEMO-CIS-123' },
+    tax: { vatNumber: duplicate ? (gb ? 'GB123456789' : 'IE6388047V') : gb ? 'GB' + String(100000000 + number % 899999999) : syntheticIeVat(String(1000000 + number % 8999999)), rctNumber: '1234567T', utrNumber: '1234567890', cisNumber: 'DEMO-CIS-123' },
     bank: { iban, bic: gb ? 'NWBKGB2L' : 'AIBKIE2D', bankName: `${gb ? 'NatWest' : 'AIB'} — DEMO ONLY`, bankAddress: gb ? '1 Example Square, London' : '1 Example Square, Dublin', accountHolder: name, bankContactName: 'Taylor Example', bankContactPhone: gb ? '+442079460000' : '+35315550100' },
     invite: { companyName: name, vendorContactName: 'Taylor Example', vendorEmail: `vendor-${suffix}@example.test`, country: gb ? 'GB' : 'IE', currency: gb ? 'GBP' : 'EUR', accountType: 'YBIV', businessReason: 'DEMO ONLY — synthetic supplier for testing' },
     callback: { numberCalled: gb ? '+442079460000' : '+35315550100', numberSource: 'INDEPENDENT_BANK', personSpokenTo: 'Taylor Example', notes: 'DEMO ONLY — simulated call, no real person contacted.' },
@@ -41,4 +50,4 @@ async function fill (r, section, options = {}) {
   }
   return R.vendorView(await R.load(r.ID))
 }
-module.exports = { assertEnabled, example, fill }
+module.exports = { assertEnabled, example, fill, syntheticDataEnabled }
